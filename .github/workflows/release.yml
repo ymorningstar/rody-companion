@@ -1,0 +1,52 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Tag to publish (e.g. v0.1.0)"
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    name: Windows installers · Rody.exe
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+      - name: Install frontend
+        run: npm ci
+        working-directory: app
+      - name: Build Rody.exe, MSI and NSIS installer
+        run: npm run tauri build
+        working-directory: app
+      - name: Collect artifacts
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist-assets | Out-Null
+          Copy-Item app/src-tauri/target/release/bundle/nsis/*.exe dist-assets/ -ErrorAction SilentlyContinue
+          Copy-Item app/src-tauri/target/release/bundle/msi/*.msi dist-assets/ -ErrorAction SilentlyContinue
+          Copy-Item app/src-tauri/target/release/Rody.exe dist-assets/Rody-portable.exe -ErrorAction SilentlyContinue
+          Copy-Item app/src-tauri/target/release/rody-shell.exe dist-assets/Rody-portable.exe -ErrorAction SilentlyContinue
+          Get-ChildItem dist-assets
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: rody-windows
+          path: dist-assets/*
+      - name: Publish the GitHub Release
+        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
+        with:
+          tag_name: ${{ github.event.inputs.tag || github.ref_name }}
+          name: Rody ${{ github.event.inputs.tag || github.ref_name }}
+          generate_release_notes: true
+          files: dist-assets/*
