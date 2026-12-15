@@ -31,7 +31,7 @@ TRANSITIONS: dict[str, frozenset[str]] = {
     STEP: frozenset({STEP, DONE, PAUSED_STEER, PAUSED_YIELD, GHOST_REVIEW, ABORTED}),
     GHOST_REVIEW: frozenset({STEP, PAUSED_STEER, ABORTED}),
     PAUSED_STEER: frozenset({PLANNING, STEP, ABORTED}),
-    PAUSED_YIELD: frozenset({PLANNING, STEP, ABORTED}),
+    PAUSED_YIELD: frozenset({PLANNING, STEP, PAUSED_STEER, ABORTED}),
     DONE: frozenset({PLANNING}),
     ABORTED: frozenset({PLANNING}),
 }
@@ -72,6 +72,10 @@ class AgentRun:
     @property
     def total_steps(self) -> int:
         return len(self.plan)
+
+    @property
+    def pending(self) -> int:
+        return max(0, self.total_steps - self.cursor)
 
     def snapshot(self) -> dict[str, object]:
         return {

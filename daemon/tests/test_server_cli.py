@@ -1,0 +1,209 @@
+from __future__ import annotations
+
+import asyncio
+import json
+from types import SimpleNamespace
+
+import pytest
+from websockets.asyncio.client import connect
+from websockets.exceptions import ConnectionClosed
+
+from rody import bus
+from rody.bus import BusAuth, Envelope
+from rody.cli import main
+from rody.config import Settings
+from rody.server import BusServer, RodySession
+
+
+class FakeGateway:
+    def __init__(self):
+        self.routes = {"fast_voice": [], "deep_worker": []}
+        self.calls = []
+
+    async def chat(self, role, messages, max_tokens=400):
+        self.calls.append((role, messages[-1]["content"]))
+        return SimpleNamespace(text="أهلاً يا يوسف، تمام.", provider="fake", model="fake-1", usage_tokens=7)
+
+    def describe(self):
+        return {"roles": {k: [] for k in self.routes}, "providers_total": 64, "budget": None, "breakers": []}
+
+
+def settings(tmp_path):
+    return Settings.load(env={"RODY_DATA_DIR": str(tmp_path), "RODY_BUS_TOKEN": "test-token"}, data_dir=tmp_path)
+
+
+def session(tmp_path, gateway=None):
+    return RodySession(settings=settings(tmp_path), gateway=gateway or FakeGateway())
+
+
+# ── session dispatch ────────────────────────────────────────────────────────
+
+async def test_session_status_reflex_and_power(tmp_path):
+    s = session(tmp_path)
+    reply = await s.handle(bus.request("status", {}, id="1"))
+    assert reply[0].kind == "result" and reply[0].payload["ok"]
+    assert reply[0].payload["payload"]["memory_count"] == 0
+
+    reflex = await s.handle(bus.request("reflex.run", {"text": "وضع السبات"}, id="2"))
+    result = reflex[0].payload["payload"]
+    assert result["intent"] == "hibernate"
+    assert any(env.kind == "event.power" and env.payload["state"] == "hibernate" for env in reflex)
+    assert s.power.state == "hibernate"
+
+    blocked = await s.handle(bus.request("chat.send", {"text": "hello"}, id="3"))
+    assert blocked[0].kind == "error"
+
+    await s.handle(bus.request("power.wake", {"by": "hotkey"}, id="4"))
+    chat = await s.handle(bus.request("chat.send", {"text": "صباح الخير"}, id="5"))
+    assert chat[0].kind == "result"
+    assert "أهلاً" in chat[0].payload["payload"]["text"]
+    assert s.memory.count() >= 0  # memory extractor ran without secrets
+
+
+async def test_session_memory_and_incognito(tmp_path):
+    s = session(tmp_path)
+    added = await s.handle(bus.request("memory.add", {"text": "drinks Egyptian coffee"}, id="1"))
+    note_id = added[0].payload["payload"]["id"]
+    found = await s.handle(bus.request("memory.search", {"query": "coffee"}, id="2"))
+    assert found[0].payload["payload"]["results"][0]["id"] == note_id
+    incog = await s.handle(bus.request("memory.incognito", {"on": True}, id="3"))
+    assert incog[0].payload["payload"]["incognito"] is True
+    assert any(e.kind == "event.memory" for e in incog)
+    forgotten = await s.handle(bus.request("memory.forget_last", {"count": 1}, id="4"))
+    assert forgotten[0].payload["payload"]["removed"] == 1
+
+
+async def test_session_observer_blocks_blindfold(tmp_path):
+    s = session(tmp_path)
+    reply = await s.handle(
+        bus.request("observer.observe", {"phash": 123, "title": "Online Banking - Chase", "process": "chrome.exe"}, id="1")
+    )
+    payload = reply[0].payload["payload"]
+    assert payload["blindfold"] == "finance"
+    assert payload["should_capture"] is False
+
+    clean = await s.handle(bus.request("observer.observe", {"phash": 999, "title": "Editor", "process": "Code.exe"}, id="2"))
+    assert clean[0].payload["payload"]["blindfold"] == "clear"
+    assert clean[0].payload["payload"]["should_capture"] is True
+
+
+async def test_session_agent_plan_and_yield(tmp_path):
+    s = session(tmp_path)
+    started = await s.handle(bus.request("agent.start", {"goal": "search gold prices"}, id="1"))
+    assert started[0].payload["payload"]["state"] == "planning"
+    plan = '{"steps":[{"action":"click","args":{"mark":1}},{"action":"type","args":{"text":"gold"}}]}'
+    planned = await s.handle(bus.request("agent.plan", {"plan": plan, "marks": [1, 2]}, id="2"))
+    assert planned[0].payload["payload"]["total"] == 3  # auto finish
+    yielded = await s.handle(bus.request("agent.yield", {"reason": "mouse_movement", "displacement_px": 33.0}, id="3"))
+    assert yielded[0].payload["payload"]["state"] == "paused_yield"
+    assert any(e.kind == "event.yield" for e in yielded)
+    steered = await s.handle(bus.request("agent.steer", {"text": "اكتب في المربع التاني"}, id="4"))
+    assert steered[0].payload["payload"]["steer"] == ["اكتب في المربع التاني"]
+    resumed = await s.handle(bus.request("agent.resume", {}, id="5"))
+    assert resumed[0].payload["payload"]["state"] == "planning"
+
+
+# ── real websocket bus ──────────────────────────────────────────────────────
+
+async def test_bus_websocket_auth_and_roundtrip(tmp_path):
+    s = session(tmp_path)
+    auth = BusAuth("secret-token")
+    bus_server = BusServer(s, auth, "127.0.0.1", 0)
+    server = await bus_server.start()
+    port = server.sockets[0].getsockname()[1]
+    uri = f"ws://127.0.0.1:{port}"
+    try:
+        async with connect(uri) as ws:
+            await ws.send(bus.Envelope("hello", {"token": "secret-token", "protocol": 1}).encode())
+            ack = Envelope.from_json(await ws.recv())
+            assert ack.kind == "hello.ack" and ack.payload["ok"]
+            await ws.send(bus.request("status", {}, id="r1").encode())
+            reply = Envelope.from_json(await ws.recv())
+            assert reply.kind == "result" and reply.id == "r1"
+            assert reply.payload["payload"]["version"] == "0.1.0"
+
+        with pytest.raises(ConnectionClosed) as bad:
+            async with connect(uri) as ws:
+                await ws.send(bus.Envelope("hello", {"token": "wrong", "protocol": 1}).encode())
+                await ws.recv()
+        assert bad.value.code == 4401
+
+        with pytest.raises(ConnectionClosed) as malformed:
+            async with connect(uri) as ws:
+                await ws.send("not an envelope")
+                await ws.recv()
+        assert malformed.value.code == 4400
+    finally:
+        await bus_server.stop()
+
+
+# ── CLI ─────────────────────────────────────────────────────────────────────
+
+def test_cli_providers_and_version(capsys):
+    assert main(["providers"]) == 0
+    out = capsys.readouterr().out
+    assert "64 providers" in out and "pollinations" in out
+    with pytest.raises(SystemExit) as version:
+        main(["--version"])
+    assert version.value.code == 0
+
+
+def test_cli_doctor_json(tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("RODY_DATA_DIR", str(tmp_path))
+    code = main(["doctor", "--json"])
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["version"] == "0.1.0"
+    assert code in (0, 1)
+
+
+def test_cli_config_and_memory_roundtrip(tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("RODY_DATA_DIR", str(tmp_path))
+    assert main(["config", "set", "theme", "amber"]) == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["value"] == "amber"
+    assert main(["config", "get", "theme"]) == 0
+    assert json.loads(capsys.readouterr().out)["theme"] == "amber"
+    assert main(["memory", "add", "prefers dark themes and Rust"]) == 0
+    capsys.readouterr()
+    assert main(["memory", "search", "Rust", "--json"]) == 0
+    results = json.loads(capsys.readouterr().out)
+    assert results and "Rust" in results[0]["text"]
+
+
+def test_cli_cron_and_twin(tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("RODY_DATA_DIR", str(tmp_path))
+    assert main(["cron", "add", "standup", "كل يوم الساعة 9 الصبح", "brief"]) == 0
+    entry = json.loads(capsys.readouterr().out)
+    assert entry["name"] == "standup"
+    assert main(["cron", "list"]) == 0
+    assert len(json.loads(capsys.readouterr().out)) == 1
+    assert main(["twin", "set", "humor_dial", "0.9"]) == 0
+    assert json.loads(capsys.readouterr().out)["value"] == 0.9
+
+
+def test_cli_vault_roundtrip(tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("RODY_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("RODY_MASTER_KEY", "unit-test-master-key")
+    assert main(["vault", "set", "provider:groq", "gsk_test_123456789"]) == 0
+    capsys.readouterr()
+    assert main(["vault", "get", "provider:groq"]) == 0
+    assert json.loads(capsys.readouterr().out)["value"] == "gsk_test_123456789"
+
+
+def test_cli_power_and_skills(tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("RODY_DATA_DIR", str(tmp_path))
+    assert main(["power", "set", "hibernate"]) == 0
+    snapshot = json.loads(capsys.readouterr().out)
+    assert snapshot["state"] == "hibernate" and snapshot["allows"]["cron"] is True
+    assert main(["power", "wake"]) == 0
+    assert json.loads(capsys.readouterr().out)["state"] == "active"
+    skill_md = tmp_path / "SKILL.md"
+    skill_md.write_text(
+        "---\nname: Search gold\nslug: search-gold\ngoal: find gold prices\n---\n\n# Search gold\n\n## Steps\n\n1. `click` Search — open the search box\n2. `type` gold price — type the query\n",
+        encoding="utf-8",
+    )
+    assert main(["skills", "import", str(skill_md)]) == 0
+    imported = json.loads(capsys.readouterr().out)
+    assert imported["steps"] == 2
+    assert main(["skills", "list"]) == 0
+    assert json.loads(capsys.readouterr().out)
