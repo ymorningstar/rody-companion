@@ -12,6 +12,7 @@ field is kept in lock-step with `speech_language` so older clients keep working.
 
 from __future__ import annotations
 
+import json
 import logging
 import re
 from collections.abc import Callable
@@ -19,6 +20,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from .config import ROLE_NAMES
 from .errors import ConfigError
 from .i18n import normalize_speech_language, normalize_ui_language
 from .storage import atomic_write_json, read_json
@@ -60,6 +62,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "mcp_servers": "",
     "gift_folders": "",
     "observer_interval_s": 2.0,
+    "routes": "{}",
 }
 
 #: (min, max, type) for numeric fields.
@@ -91,9 +94,42 @@ def _clamp(value: Any, low: float, high: float, cast: Callable[[Any], float] = f
     return max(low, min(high, number))
 
 
+def _validate_routes(value: Any) -> str:
+    if isinstance(value, str):
+        try:
+            value = json.loads(value or "{}")
+        except ValueError as exc:
+            raise ConfigError("routes must be a JSON object") from exc
+    if not isinstance(value, dict):
+        raise ConfigError("routes must be an object of role -> [provider:model]")
+    from .providers.gateway import parse_entry
+
+    cleaned: dict[str, list[str]] = {}
+    for role, chain in value.items():
+        if role not in ROLE_NAMES:
+            raise ConfigError(f"unknown route role {role!r}")
+        if not isinstance(chain, (list, tuple)):
+            raise ConfigError(f"route chain for {role} must be a list")
+        entries: list[str] = []
+        for item in chain:
+            text = str(item).strip()
+            if not text:
+                continue
+            try:
+                parse_entry(text)
+            except ConfigError as exc:
+                raise ConfigError(f"{role}: {exc}") from exc
+            entries.append(text)
+        if entries:
+            cleaned[role] = entries
+    return json.dumps(cleaned, ensure_ascii=False)
+
+
 def _validate_value(key: str, value: Any) -> Any:
     if key not in DEFAULT_CONFIG:
         raise ConfigError(f"unknown setting {key!r}")
+    if key == "routes":
+        return _validate_routes(value)
     if key == "ui_language":
         return normalize_ui_language(value)
     if key in {"speech_language", "language"}:
@@ -164,6 +200,24 @@ class LiveConfig:
         if save:
             self.save()
         return validated
+
+    def routing(self) -> dict[str, list[str]]:
+        raw = self.data.get("routes", "{}")
+        try:
+            parsed = json.loads(raw) if isinstance(raw, str) else raw
+        except ValueError:
+            return {}
+        if not isinstance(parsed, dict):
+            return {}
+        return {
+            role: [str(item) for item in chain]
+            for role, chain in parsed.items()
+            if isinstance(chain, list)
+        }
+
+    def set_routing(self, routes: dict[str, list[str]]) -> dict[str, list[str]]:
+        self.update("routes", routes)
+        return self.routing()
 
     def bulk_update(self, values: dict[str, Any]) -> dict[str, Any]:
         applied = {}

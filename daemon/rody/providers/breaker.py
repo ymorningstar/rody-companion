@@ -88,5 +88,9 @@ class BreakerPool:
             self._breakers[provider_id] = breaker
         return breaker
 
+    def reset(self) -> None:
+        """Forget all circuit state after a route reload."""
+        self._breakers.clear()
+
     def snapshot(self) -> list[dict[str, object]]:
         return [b.snapshot() for b in self._breakers.values()]

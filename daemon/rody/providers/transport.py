@@ -87,6 +87,38 @@ class UrllibTransport:
         except (TimeoutError, OSError) as exc:
             raise ProviderError(f"network error: {exc}") from exc
 
+    async def get_json(
+        self,
+        url: str,
+        headers: Mapping[str, str] | None = None,
+        timeout: float = 8.0,
+    ) -> HttpResponse:
+        """GET a JSON document (model discovery). Never raises on HTTP errors."""
+        return await asyncio.to_thread(self._get, url, dict(headers or {}), timeout)
+
+    def _get(self, url: str, headers: dict[str, str], timeout: float) -> HttpResponse:
+        request_headers = {"User-Agent": self.user_agent, "Accept": "application/json"}
+        request_headers.update(headers)
+        req = urllib.request.Request(url, headers=request_headers, method="GET")
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as response:
+                raw = response.read()
+                text = raw.decode("utf-8", errors="replace")
+                parsed = json.loads(text) if text.strip() else None
+                return HttpResponse(response.status, parsed, text, dict(response.headers))
+        except urllib.error.HTTPError as exc:
+            raw = exc.read()
+            text = raw.decode("utf-8", errors="replace")
+            try:
+                parsed = json.loads(text) if text.strip() else None
+            except json.JSONDecodeError:
+                parsed = None
+            return HttpResponse(exc.code, parsed, text, dict(exc.headers))
+        except urllib.error.URLError as exc:
+            raise ProviderError(f"network error: {exc.reason}") from exc
+        except (TimeoutError, OSError) as exc:
+            raise ProviderError(f"network error: {exc}") from exc
+
     async def stream_lines(
         self,
         url: str,

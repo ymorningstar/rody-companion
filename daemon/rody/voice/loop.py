@@ -93,6 +93,7 @@ class VoiceLoop:
         self._buffer = bytearray()
         self._lock = threading.Lock()
         self._tasks: set[asyncio.Task] = set()
+        self._loop: asyncio.AbstractEventLoop | None = None
 
     def probe(self) -> VoiceStatus:
         components = probe_components()
@@ -109,6 +110,10 @@ class VoiceLoop:
 
     async def start(self) -> VoiceStatus:
         self.status = self.probe()
+        try:
+            self._loop = asyncio.get_running_loop()
+        except RuntimeError:  # pragma: no cover - called from a worker
+            self._loop = None
         if self.status.running:
             return self.status
         if self.stream_factory is None and not self.status.available:
@@ -153,27 +158,56 @@ class VoiceLoop:
         self.status.running = False
         return self.status
 
+    def _schedule(self, coro) -> None:
+        """Schedule a coroutine from any thread, never on a bare callback thread."""
+        loop = self._loop
+        if loop is not None and loop.is_running():
+            asyncio.run_coroutine_threadsafe(coro, loop)
+            return
+        try:
+            running = asyncio.get_running_loop()
+        except RuntimeError:
+            running = None
+        if running is not None:
+            task = running.create_task(coro)
+            self._tasks.add(task)
+            task.add_done_callback(self._tasks.discard)
+        else:  # pragma: no cover - no loop at all; close the coroutine cleanly
+            coro.close()
+
     def _emit(self, state: str) -> None:
         if self.on_state is not None:
             result = self.on_state(state)
             if asyncio.iscoroutine(result):
-                task = asyncio.create_task(result)
-                self._tasks.add(task)
-                task.add_done_callback(self._tasks.discard)
+                self._schedule(result)
 
     def _on_audio(self, indata, frames=None, time_info=None, status=None) -> None:  # pragma: no cover - callback
-        if not (self.power.allows("mic") and self.listening.microphone_on):
-            return
-        samples = memoryview(indata).cast("h")
-        with self._lock:
-            event = self.vad.feed(samples, int(__import__("time").time() * 1000))
-            if self.vad.speaking:
-                self._buffer.extend(bytes(memoryview(indata)))
-            if event is not None and event.kind == "end":
-                audio = bytes(self._buffer)
-                self._buffer.clear()
-                if audio and self.stt is not None:
-                    threading.Thread(target=self._transcribe, args=(audio,), daemon=True).start()
+        # PortAudio/CFFI callbacks must never raise: a single exception can pop
+        # a modal "Python-CFFI error" dialog and wedge the audio thread.
+        try:
+            if not (self.power.allows("mic") and self.listening.microphone_on):
+                return
+            if isinstance(indata, (bytes, bytearray, memoryview)):
+                raw = memoryview(indata).tobytes()
+            else:
+                tobytes = getattr(indata, "tobytes", None)
+                raw = tobytes() if callable(tobytes) else memoryview(indata).tobytes()
+            if len(raw) % 2:
+                raw = raw[:-1]
+            if not raw:
+                return
+            samples = memoryview(raw).cast("h")
+            with self._lock:
+                event = self.vad.feed(samples, int(__import__("time").time() * 1000))
+                if self.vad.speaking:
+                    self._buffer.extend(raw)
+                if event is not None and event.kind == "end":
+                    audio = bytes(self._buffer)
+                    self._buffer.clear()
+                    if audio and self.stt is not None:
+                        threading.Thread(target=self._transcribe, args=(audio,), daemon=True).start()
+        except Exception as exc:
+            log.debug("audio frame error: %s", exc, exc_info=exc)
 
     def _transcribe(self, audio: bytes) -> None:  # pragma: no cover - model path
         try:
@@ -191,8 +225,4 @@ class VoiceLoop:
         if self.on_transcript is not None:
             result = self.on_transcript(text, transcript.lang or "auto")
             if asyncio.iscoroutine(result):
-                try:
-                    loop = asyncio.get_running_loop()
-                except RuntimeError:
-                    return
-                asyncio.run_coroutine_threadsafe(result, loop)
+                self._schedule(result)

@@ -121,7 +121,7 @@ async def test_bus_websocket_auth_and_roundtrip(tmp_path):
             await ws.send(bus.request("status", {}, id="r1").encode())
             reply = Envelope.from_json(await ws.recv())
             assert reply.kind == "result" and reply.id == "r1"
-            assert reply.payload["payload"]["version"] == "0.1.0"
+            assert reply.payload["payload"]["version"] == "0.1.1"
 
         with pytest.raises(ConnectionClosed) as bad:
             async with connect(uri, proxy=None) as ws:

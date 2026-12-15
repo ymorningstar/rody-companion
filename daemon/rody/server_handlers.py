@@ -7,16 +7,20 @@ and each request family has one obvious home.
 from __future__ import annotations
 
 import asyncio
+import os
 from dataclasses import asdict
 from typing import Any
 
 from . import bus
+from .config import ROLE_NAMES
 from .doctor import Doctor
-from .errors import RodyError
+from .errors import ConfigError, RodyError
 from .i18n import translate
 from .personas import new_persona
 from .proactive.engine import Signal
-from .providers.catalog import BY_ID
+from .providers.catalog import BY_ID, PROVIDERS
+from .providers.discovery import discover_models
+from .providers.gateway import parse_entry
 from .reflex import confirmation_for, parse_duration_minutes
 from .session_api import SessionView
 from .settings_live import update_setting
@@ -32,7 +36,7 @@ class CoreHandlers(SessionView):
     # ── status & reflex ────────────────────────────────────────────────────
     async def _m_status(self, _params: dict[str, Any]) -> dict[str, Any]:
         return {
-            "version": "0.1.0",
+            "version": "0.1.1",
             "power": self.power.snapshot(),
             "listening": {"mode": self.listening.mode, "snoozed_until_ms": self.listening.snoozed_until_ms},
             "gateway": self.gateway.describe(),
@@ -445,19 +449,141 @@ class CoreHandlers(SessionView):
         self.emit(env)
         return {"count": len(env.payload["annotations"]), "clear": env.payload["clear"]}
 
+    # ── providers & routing ────────────────────────────────────────────────
+    def _provider_key(self, spec: Any) -> str | None:
+        if self.vault is not None:
+            try:
+                saved = self.vault.get(f"provider:{spec.id}")
+            except Exception:  # pragma: no cover - vault failure must not hide the catalog
+                saved = None
+            if saved:
+                return str(saved)
+        return os.environ.get(spec.env) if spec.env else None
+
+    def _provider_base(self, spec: Any) -> str:
+        if self.vault is not None:
+            try:
+                saved = self.vault.get(f"provider:{spec.id}:base_url")
+            except Exception:  # pragma: no cover
+                saved = None
+            if saved:
+                return str(saved)
+        return os.environ.get(f"{spec.id.upper()}_BASE_URL") or spec.base_url or ""
+
+    @staticmethod
+    def _masked_hint(key: str | None, local: bool, auth: str) -> str:
+        if key:
+            return key[:4] + "…" + key[-4:] if len(key) > 8 else "••••"
+        if local:
+            return "Local endpoint"
+        if auth == "none":
+            return "No key needed"
+        return "Not connected"
+
+    async def _m_providers_list(self, _params: dict[str, Any]) -> dict[str, Any]:
+        rows = []
+        for spec in PROVIDERS:
+            key = self._provider_key(spec)
+            base = self._provider_base(spec)
+            rows.append(
+                {
+                    "id": spec.id,
+                    "name": spec.name,
+                    "base_url": spec.base_url,
+                    "custom_base_url": base if base and base != spec.base_url else "",
+                    "auth": spec.auth,
+                    "dialect": spec.dialect,
+                    "local": spec.local,
+                    "requires_base": spec.requires_base,
+                    "website": spec.website,
+                    "note": spec.note,
+                    "connected": bool(key) or spec.auth == "none" or spec.local,
+                    "masked_hint": self._masked_hint(key, spec.local, spec.auth),
+                }
+            )
+        return {"providers": rows, "count": len(rows)}
+
+    async def _m_providers_models(self, params: dict[str, Any]) -> dict[str, Any]:
+        provider = str(params.get("provider", "")).strip()
+        if provider not in BY_ID:
+            raise RodyError(f"unknown provider {provider!r}")
+        spec = BY_ID[provider]
+        key = str(params.get("key") or "").strip() or self._provider_key(spec)
+        base = str(params.get("base_url") or "").strip() or self._provider_base(spec)
+        result = await discover_models(provider, key, base or None)
+        return {"provider": provider, **result}
+
+    async def _m_routes_get(self, _params: dict[str, Any]) -> dict[str, Any]:
+        stored = self.config.routing()
+        routes = {
+            role: stored.get(role) or self.gateway.route_strings(role) for role in ROLE_NAMES
+        }
+        return {"routes": routes, "roles": list(ROLE_NAMES)}
+
+    async def _m_routes_set(self, params: dict[str, Any]) -> dict[str, Any]:
+        apply_all = params.get("apply_all_chain")
+        if apply_all is not None:
+            if not isinstance(apply_all, list) or not apply_all:
+                raise RodyError("apply_all_chain must be a non-empty list")
+            incoming: dict[str, list[str]] = {role: [str(item) for item in apply_all] for role in ROLE_NAMES}
+        else:
+            raw = params.get("routes")
+            if not isinstance(raw, dict):
+                raise RodyError("routes must be an object of role -> [provider:model]")
+            incoming = {}
+            for role, chain in raw.items():
+                if role not in ROLE_NAMES:
+                    raise RodyError(f"unknown route role {role!r}")
+                if not isinstance(chain, list):
+                    raise RodyError(f"route chain for {role} must be a list")
+                for item in chain:
+                    try:
+                        parse_entry(str(item))
+                    except ConfigError as exc:
+                        raise RodyError(f"{role}: {exc}") from exc
+                incoming[role] = [str(item) for item in chain]
+        merged = dict(self.config.routing())
+        merged.update(incoming)
+        self.config.set_routing(merged)
+        full = {
+            role: merged.get(role) or self.gateway.route_strings(role) for role in ROLE_NAMES
+        }
+        applied = self.gateway.set_routes(full)
+        return {"routes": applied, "roles": list(ROLE_NAMES), "saved": True}
+
+
     # ── providers, personas, settings, history ────────────────────────────
     async def _m_provider_set_key(self, params: dict[str, Any]) -> dict[str, Any]:
         provider = str(params.get("provider", "")).strip()
-        key = str(params.get("key", "")).strip()
         if provider not in BY_ID:
             raise RodyError(f"unknown provider {provider!r}")
-        if not key:
-            raise RodyError("a key is required")
-        if self.vault is None:
+        spec = BY_ID[provider]
+        key = str(params.get("key") or "").strip()
+        has_base = "base_url" in params
+        base = str(params.get("base_url") or "").strip()
+        if spec.needs_key and not key and not self._provider_key(spec):
+            raise RodyError("a key is required for this provider")
+        if (key or has_base) and self.vault is None:
             self.open_vault()
-        self.vault.set(f"provider:{provider}", key)  # type: ignore[union-attr]
-        self.redactor.add_secret(key)
-        return {"provider": provider, "saved": True}
+        if key:
+            self.vault.set(f"provider:{provider}", key)  # type: ignore[union-attr]
+            self.redactor.add_secret(key)
+        if has_base:
+            if base:
+                self.vault.set(f"provider:{provider}:base_url", base)  # type: ignore[union-attr]
+            elif self.vault is not None:
+                self.vault.delete(f"provider:{provider}:base_url")
+        result: dict[str, Any] = {
+            "provider": provider,
+            "saved": True,
+            "connected": bool(key) or spec.auth == "none" or spec.local,
+            "base_url": self._provider_base(spec),
+            "masked_hint": self._masked_hint(self._provider_key(spec), spec.local, spec.auth),
+        }
+        if params.get("test"):
+            probe = await discover_models(provider, self._provider_key(spec), self._provider_base(spec) or None)
+            result.update({"models": probe["models"], "live": probe["live"], "error": probe["error"]})
+        return result
 
     async def _m_personas_list(self, _params: dict[str, Any]) -> dict[str, Any]:
         return {"personas": [p.as_dict() for p in self.registry.list()]}

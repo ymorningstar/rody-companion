@@ -116,10 +116,17 @@ def _headers(spec: ProviderSpec, credential: str | None) -> dict[str, str]:
     return headers
 
 
-def _base_url(spec: ProviderSpec, entry: RouteEntry, env: Mapping[str, str]) -> str:
+def _base_url(spec: ProviderSpec, entry: RouteEntry, env: Mapping[str, str], vault: Any = None) -> str:
     override = env.get(f"{spec.id.upper()}_BASE_URL") or env.get(f"{entry.provider_id.upper()}_BASE_URL")
     if override:
         return override.rstrip("/")
+    if vault is not None:
+        try:
+            saved = vault.get(f"provider:{entry.provider_id}:base_url")
+        except Exception:  # pragma: no cover - vault read must not block routing
+            saved = None
+        if saved:
+            return saved.rstrip("/")
     if spec.base_url:
         return spec.base_url.rstrip("/")
     # Local servers without a configured base are assumed at their defaults.
@@ -136,6 +143,8 @@ def _url(spec: ProviderSpec, base: str, model: str) -> str:
         return f"{base}/messages"
     if spec.id == "ollama" and not base.endswith("/v1"):
         base = base + "/v1"
+    if spec.id == "gemini":
+        return f"{base.rstrip('/')}/openai/chat/completions"
     return f"{base}/chat/completions"
 
 
@@ -237,7 +246,7 @@ class Gateway:
         spec = entry.spec()
         if not spec.usable:
             return None
-        base = _base_url(spec, entry, self.env)
+        base = _base_url(spec, entry, self.env, vault=self.vault)
         if spec.requires_base and not base:
             return None
         if spec.needs_key and not self._credential(entry):
@@ -429,6 +438,21 @@ class Gateway:
                 self.budget.record(requests=1, tokens=0)
             return
         raise NoProviderAvailable(f"no provider produced a stream for role {role!r}")
+
+    def set_routes(self, routes: dict[str, list[str]]) -> dict[str, list[str]]:
+        """Validate and hot-reload every role chain, resetting breakers."""
+        parsed: dict[str, list[RouteEntry]] = {}
+        for role, chain in routes.items():
+            parsed[role] = [parse_entry(str(item)) for item in chain]
+        self.routes = parsed
+        self._breakers.reset()
+        return {
+            role: [f"{entry.provider_id}:{entry.model}" for entry in chain]
+            for role, chain in parsed.items()
+        }
+
+    def route_strings(self, role: str) -> list[str]:
+        return [f"{entry.provider_id}:{entry.model}" for entry in self._chain(role)]
 
     def describe(self) -> dict[str, Any]:
         return {
