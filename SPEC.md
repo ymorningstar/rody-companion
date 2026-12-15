@@ -199,7 +199,66 @@ An optional Telegram bridge long-polls with an AES-256-GCM-encrypted payload env
 
 GPU/browser/microphone paths are marked `@pytest.mark.hardware` and skipped unless `RODY_HARDWARE=1`.
 
-## 7. Changelog
+## 8. Windows 11 / RTX 4050 reliability hardening
 
-- **v2 (this revision):** eight upgrades — call-like latency cascade with zero-LLM reflex router and dual-speed brain; tagged synthetic input with < 15 ms physical auto-yield; continuous pHash-gated screen awareness; distinct hibernate vs full-pause power states; Command Center with sandboxed scripts and history ledger; multi-persona audible council; continuous memory extraction with instant forget/incognito; skill forge, OpenClaw/Hermes interop and optional encrypted Telegram bridge.
+### 8.1 Acoustic echo guard (self-hearing)
+Rody must never interrupt itself. `daemon/rody/audio_aec.py` tracks the TTS playback window (start/end timestamps and an output RMS envelope; WASAPI loopback energy is used as a reference when `sounddevice` can open it) and exposes `may_barge_in(now, input_rms, input_kind)`:
+
+- **headphones mode:** barge-in threshold is the normal energy gate.
+- **speakers mode:** during playback plus 250 ms of tail, the threshold rises to `playback_rms * echo_margin + floor` (margin default 1.6) and plain ambient barge-in is disabled — an explicit wake-word or a strong near-field spike is required.
+- The guard never blocks the hardware abort hotkey. Timestamps and RMS are injected in tests, so the echo logic is deterministic.
+
+### 8.2 VRAM governor (6 GB RTX 4050 / 16 GB RAM)
+Profiles: `rtx-6gb-balanced` (default: faster-whisper `small` INT8, lazy TTS, GPU idle unload after 60 s), `cpu-gaming-lite` (CPU-only sherpa-onnx, smallest Whisper), `high-vram` (large-v3 turbo + cloning TTS warm). The governor publishes live VRAM/RAM samples, forces CPU/Tier-2 fallback instead of crashing on `CUDA out of memory`, and the HUD shows the active profile. Decisions are pure functions of sampled state; the sampler is an adapter.
+
+### 8.3 Multi-monitor DPI v2 and focus-safe overlay
+`engine/src/geometry.rs` gains the full transform chain (unit-tested):
+
+- virtual-desktop physical pixels **↔** per-monitor DPI CSS logical pixels (125 % and 150 %), including **negative coordinates** for monitors left/above the primary;
+- physical pixels **↔** Win32 `SendInput` absolute `0..65535` space across the virtual desktop.
+
+The overlay window is `PerMonitorV2` DPI-aware and carries `WS_EX_NOACTIVATE`; clicking the orb or a HUD card does not steal focus. Only an explicit HUD text box may take focus, and the shell restores `last_target_hwnd` before typing.
+
+### 8.4 Ghost rehearsal & privacy-gated clipboard
+- **Ghost mode** (default on for Yellow/Red steps): the spotlight draws the bracket, pointer trajectory and the exact text that would be typed; nothing is dispatched until the user confirms with `Enter`, a click on the card, or *"نفّذ"*. The FSM state is `GHOST_REVIEW`.
+- **Clipboard / active-selection reader** is a daemon tool that returns the selection **only** when the blindfold is clear; content passes the redaction firewall before it can reach an LLM or a log.
+
+### 8.5 Diagnostics and micro-cues
+`rody doctor --json` reports CUDA/VRAM headroom, audio devices, DPI scale, Whisper/TTS/UIA runtimes and configured BYOK keys with actionable fixes. Short (< 40 ms) synthesized telemetry cues fire for state changes; the cue scheduler mutes them under HIBERNATE, DND and Snooze.
+
+## 9. Listening modes
+
+The microphone has three explicit modes, switchable by voice, HUD and tray:
+
+| mode | mic | transcription | proactive |
+|---|---|---|---|
+| `ambient` | on | every complete utterance | relevance-gated |
+| `wake_word` | on | only after "Rody"/"رودي" or hotkey | direct answers only |
+| `hibernate` | off | none | off (crons keep running) |
+
+In `ambient`, a **Relevance & Tact Gate** runs locally (fast rules, optionally one cheap `fast_voice` call) over the utterance and screen state. It intervenes only for a question, frustration, a brainstorm or an actionable goal, and only when confidence is high; it suppresses itself during active calls (Zoom/Teams/Meet/Discord audio sessions), media playback, DND and **Snooze** (`"اسكت لمدة ساعة"` → persisted `proactive_muted_until`; direct wake-word answers still work).
+
+## 10. Resourceful generalist solver & long-horizon orchestrator
+
+`daemon/rody/orchestrator.py` is a first-principles planner, not a recipe book. Given any goal it evaluates, in order: existing vetted tools/extensions/CLIs (searchable, recommendable), UIA + browser collaboration, or autonomous multi-file composition inside the sandbox — asking clarifying questions when the goal is under-specified. Long tasks checkpoint to `STATE.json` after every step so a crash resumes exactly; each checkpoint records goal, plan, completed steps, artifacts and open questions.
+
+## 11. Adaptive co-evolution
+
+`USER_TWIN.json` and SQLite carry `likes[]`, `dislikes[]`, `pet_peeves[]`, `communication_style`, `shared_milestones[]`, `goals[]`. A tactfulness loop slowly mirrors vocabulary and the Arabic/English mix, a **Zero-Annoyance Backoff** raises the nudge threshold whenever nudges are dismissed or snoozed, and `"بلاش تفتكر ده"` hard-purges the matching rows from SQLite, vectors and Markdown in the same turn.
+
+## 12. Night-shift gifts and safe self-evolution (opt-in)
+
+- **Night-Shift Explorer:** during configured idle hours Rody reads only allowlisted paths — `.env`, cookies, passwords and banking are blindfolded structurally — and writes **gift builds** into `~/.rody/gifts/<date>/` (HTML dashboards, small utilities, research notes, `.patch` previews). It never mutates live user files; gifts await `[Accept Gift]`, which applies them with a backup.
+- **Self-evolution** (`"ضيف لنفسك ميزة كذا"`): Rody proposes a plugin under `SKILLS/` or a `self-evo/<slug>` branch, runs the full gate (`pytest`, `cargo test`, `tsc --noEmit`), auto-rolls back on failure and applies only on green.
+
+## 13. Configuration, onboarding and autostart
+
+- A validated `RODY_CONFIG.json` (schema-checked, defaults merged) backs every visual, audio, persona, listening, privacy and automation setting. `update_rody_setting` is the single tool/endpoint for live changes from UI or voice (*"كبر الكورة"*, *"خلي الثيم أغمق"*, *"خليك بالاسم بس"*).
+- **First-run wizard (< 3 min, 4 steps):** language & audio-mode calibration → 64-provider BYOK test → hardware/VRAM profile from `rody doctor` → privacy blindfold, night-shift opt-in and autostart.
+- Autostart writes `HKCU\Software\Microsoft\Windows\CurrentVersion\Run\RodyCompanion` (user scope only). The boot greeting is composed from `(time_of_day, unresolved_tasks, ready_gifts, cron_items, USER_TWIN)`.
+
+## 14. Changelog
+
+- **v3 (this revision, scope locked):** Windows/RTX-4050 hardening (echo guard, VRAM governor, multi-monitor DPI + no-activate overlay, ghost rehearsal, gated clipboard, doctor + micro-cues), three listening modes with ambient tact gate and snooze, first-principles orchestrator with state checkpoints, co-evolution with zero-annoyance backoff, opt-in night-shift gifts and gated self-evolution, validated live config with a 3-minute onboarding wizard and user-scope autostart. No further subsystems will be added.
+- **v2: eight upgrades — call-like latency cascade with zero-LLM reflex router and dual-speed brain; tagged synthetic input with < 15 ms physical auto-yield; continuous pHash-gated screen awareness; distinct hibernate vs full-pause power states; Command Center with sandboxed scripts and history ledger; multi-persona audible council; continuous memory extraction with instant forget/incognito; skill forge, OpenClaw/Hermes interop and optional encrypted Telegram bridge.
 - **v1:** two-process topology, wire protocol, six-state orb, voice/AI/computer-use/memory/MCP contracts.
