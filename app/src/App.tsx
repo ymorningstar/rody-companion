@@ -283,6 +283,7 @@ export default function App({ socketFactory }: { socketFactory?: SocketFactory }
       onStatus: (connected) => dispatch({ type: "status", connected }),
     });
     busRef.current = bus;
+    (window as unknown as { __RODY_BUS__?: RodyBus }).__RODY_BUS__ = bus;
     void bus.ready.then((ok) => {
       if (!ok) return;
       void bus.request("status").then((payload) => dispatch({ type: "snapshot", payload: payload as Record<string, unknown> }));
@@ -297,6 +298,50 @@ export default function App({ socketFactory }: { socketFactory?: SocketFactory }
     });
     return () => bus.close();
   }, [socketFactory]);
+
+  useEffect(() => {
+    const tauri = (window as unknown as { __TAURI__?: { core?: { invoke?: (cmd: string, args: unknown) => Promise<unknown> } } }).__TAURI__;
+    if (!tauri?.core?.invoke) return;
+    const collect = () => {
+      const nodes = [
+        document.querySelector(".orb"),
+        ...Array.from(document.querySelectorAll(".hud-card, .step-strip, .power-menu, .steer-box")),
+      ].filter(Boolean) as HTMLElement[];
+      const regions = nodes.map((node) => {
+        const rect = node.getBoundingClientRect();
+        return { x: rect.x, y: rect.y, w: rect.width, h: rect.height };
+      });
+      void tauri.core!.invoke!("set_hit_regions", { regions }).catch(() => undefined);
+    };
+    collect();
+    const timer = window.setInterval(collect, 900);
+    return () => window.clearInterval(timer);
+  }, [state.cards, state.steps, menu, steering]);
+
+  useEffect(() => {
+    const tauri = (window as unknown as {
+      __TAURI__?: { event?: { listen: (name: string, handler: (event: { payload: Record<string, unknown> }) => void) => Promise<() => void> } };
+    }).__TAURI__;
+    if (!tauri?.event?.listen) return;
+    const unlisteners: Array<() => void> = [];
+    void tauri.event
+      .listen("rody://yield", (event) => {
+        void busRef.current?.request("agent.yield", event.payload ?? {}).catch(() => undefined);
+        dispatch({ type: "local", text: `human presence: ${String(event.payload?.["reason"] ?? "yield")}` });
+      })
+      .then((unlisten) => unlisteners.push(unlisten))
+      .catch(() => undefined);
+    void tauri.event
+      .listen("rody://hotkey", (event) => {
+        const name = String(event.payload?.["name"] ?? "");
+        if (name === "abort-all") void busRef.current?.request("agent.abort", { reason: "hotkey" }).catch(() => undefined);
+        if (name === "mute") void busRef.current?.request("power.set", { state: "hibernate", by: "hotkey" }).catch(() => undefined);
+        if (name === "command-bar") void busRef.current?.request("reflex.run", { text: "" }).catch(() => undefined);
+      })
+      .then((unlisten) => unlisteners.push(unlisten))
+      .catch(() => undefined);
+    return () => unlisteners.forEach((unlisten) => unlisten());
+  }, []);
 
   const act = useCallback(
     async (action: CardAction, card: HudCard) => {

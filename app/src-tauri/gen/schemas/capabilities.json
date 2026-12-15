@@ -1,0 +1,1 @@
+{"default":{"identifier":"default","description":"Overlay and Command Center can listen to native hotkey/yield events and call Rody commands.","local":true,"windows":["overlay","command"],"permissions":["core:default"]}}
