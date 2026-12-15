@@ -63,8 +63,8 @@ flowchart LR
 
 ### 1 · The one-click way (Windows 11)
 
-1. Build or download `Rody.exe` (see [Build](#build-from-source) below).
-2. Double-click it. No terminal, no ports, no tokens.
+1. Build the installer (`npm run tauri build` in `app/`) or use a release artifact.
+2. Run the NSIS `Rody_0.1.0_x64-setup.exe` (2.0 MiB) or the MSI `Rody_0.1.0_x64_en-US.msi` (3.0 MiB). Double-click the app: no terminal, no ports, no tokens.
 3. The shell mints a private bus token in memory, starts the daemon hidden with `CREATE_NO_WINDOW`, watches it, and stops it when Rody quits.
 4. The four-step welcome wizard appears: language and voice, mind connection, local component setup (one click, progress bar), privacy and style.
 5. If Python audio/vision components are missing, the wizard installs them into `%LOCALAPPDATA%\Rody\venv` — still without a terminal.
@@ -254,7 +254,7 @@ Captured while building this repository on Windows 11 (RTX 4050 Laptop, 16 GB RA
 
 - **Audio and vision need optional packs.** Whisper, Silero, cloning TTS and UIA are real adapters, but they require the extras and a desktop session. CI runs without a microphone, GPU or WebView2.
 - **Live mouse control is partially wired.** Typing is injected through tagged `SendInput`; `mouse_click` is emitted by the executor but the shell rejects it until the native mouse command lands — the run reports the failure instead of pretending.
-- **The Tauri bundle is heavy.** `cargo check` passes for the shell. Producing an installer requires the Tauri bundler and WebView2 toolchain on the machine; a clean build is environment-dependent.
+- **The installer ships the native shell, not the Python sources yet.** A verified local build produced `app/src-tauri/target/release/bundle/nsis/Rody_0.1.0_x64-setup.exe` (2.02 MiB) and `.../msi/Rody_0.1.0_x64_en-US.msi` (3.00 MiB); release compilation needs ~4 GB of headroom (one job was used here). The single-exe supervisor expects the `daemon/` tree next to it (or `RODY_DAEMON_DIR`), so a redistributable installer must add the engine as a bundled resource — the code path exists, the packaging step is the remaining gap and is stated plainly rather than shipped half-working.
 - **Tunnels are yours to choose.** The mobile remote serves LAN over HTTP; putting it on the internet requires your own Cloudflare/Tailscale tunnel and is deliberately not automated here.
 - **The 800 ms first-audio budget is a design contract**, measured by the ledger on hardware where the voice stack is installed. It is not verified in this environment.
 - Unattended automation remains a sharp tool: ghost mode, the Red gate and the physical auto-yield are the defaults for a reason.
