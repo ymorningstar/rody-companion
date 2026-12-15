@@ -71,6 +71,27 @@ pub enum Message {
     /// A proactive suggestion.
     #[serde(rename = "event.proactive")]
     Proactive(ProactiveEvent),
+    /// The screen observer's verdict on a gated frame.
+    #[serde(rename = "event.observation")]
+    Observation(ObservationEvent),
+    /// A human took over; automation is frozen pending resume/steer/abort.
+    #[serde(rename = "event.yield")]
+    Yield(YieldEvent),
+    /// Hibernate / full-pause / active transitions.
+    #[serde(rename = "event.power")]
+    Power(PowerEvent),
+    /// Multi-persona council progress and turn-taking.
+    #[serde(rename = "event.council")]
+    Council(CouncilEvent),
+    /// Background sandbox script lifecycle and captured output.
+    #[serde(rename = "event.script")]
+    Script(ScriptEvent),
+    /// A distilled reusable skill was saved or updated.
+    #[serde(rename = "event.skill")]
+    Skill(SkillEvent),
+    /// Memory write/forget/incognito activity.
+    #[serde(rename = "event.memory")]
+    Memory(MemoryEvent),
     /// Shell → daemon: invoke a method.
     #[serde(rename = "request")]
     Request(Request),
@@ -96,6 +117,13 @@ impl Message {
             Message::Step(_) => "event.step",
             Message::Spotlight(_) => "event.spotlight",
             Message::Proactive(_) => "event.proactive",
+            Message::Observation(_) => "event.observation",
+            Message::Yield(_) => "event.yield",
+            Message::Power(_) => "event.power",
+            Message::Council(_) => "event.council",
+            Message::Script(_) => "event.script",
+            Message::Skill(_) => "event.skill",
+            Message::Memory(_) => "event.memory",
             Message::Request(_) => "request",
             Message::Result(_) => "result",
             Message::Error(_) => "error",
@@ -171,6 +199,9 @@ pub struct SpeechEvent {
     pub tier: Option<TtsTier>,
     #[serde(default)]
     pub chunk_index: u32,
+    /// Which persona is speaking (council turns, persona-directed replies).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub persona: Option<String>,
 }
 
 /// The 3-tier risk gate.
@@ -243,6 +274,118 @@ pub struct ProactiveEvent {
     pub confidence: f64,
 }
 
+/// Result of gating one screen frame.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ObservationEvent {
+    /// One-line description of what changed (empty when nothing did).
+    pub summary: String,
+    #[serde(default)]
+    pub changed: bool,
+    #[serde(default)]
+    pub distance: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error_signature: Option<String>,
+    /// Whether a frame was actually captured and sent to a model.
+    #[serde(default)]
+    pub captured: bool,
+}
+
+/// The physical human took the wheel.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct YieldEvent {
+    pub run_id: String,
+    /// `mouse_movement` | `key_stroke`.
+    pub reason: String,
+    #[serde(default)]
+    pub displacement_px: f64,
+    pub at_ms: u64,
+}
+
+/// Hibernate / full-pause / active.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PowerState {
+    Active,
+    Hibernate,
+    FullPause,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PowerEvent {
+    pub state: PowerState,
+    /// `voice` | `hotkey` | `orb` | `tray` | `bridge`.
+    #[serde(default)]
+    pub by: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CouncilPhase {
+    Start,
+    Turn,
+    Interrupted,
+    End,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CouncilEvent {
+    pub council_id: String,
+    pub topic: String,
+    pub personas: Vec<String>,
+    pub phase: CouncilPhase,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub speaker: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ScriptStatus {
+    Queued,
+    Running,
+    Done,
+    Failed,
+    Killed,
+    Timeout,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ScriptEvent {
+    pub run_id: String,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub lang: String,
+    pub status: ScriptStatus,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exit_code: Option<i32>,
+    #[serde(default)]
+    pub lines: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SkillEvent {
+    pub slug: String,
+    pub name: String,
+    /// `saved` | `draft` | `imported` | `exported`.
+    pub status: String,
+    #[serde(default)]
+    pub path: String,
+    #[serde(default)]
+    pub steps: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct MemoryEvent {
+    /// `added` | `forgotten` | `incognito_on` | `incognito_off` | `extracted`.
+    pub op: String,
+    #[serde(default)]
+    pub count: u32,
+    #[serde(default)]
+    pub text: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Request {
     pub method: String,
@@ -296,7 +439,7 @@ mod tests {
             seen.insert(envelope.msg.type_name());
         }
         // The corpus covers every message kind.
-        assert_eq!(seen.len(), 12, "all 12 message types covered: {seen:?}");
+        assert_eq!(seen.len(), 19, "all 19 message types covered: {seen:?}");
     }
 
     #[test]

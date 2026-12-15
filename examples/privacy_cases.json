@@ -1,0 +1,100 @@
+[
+  {
+    "name": "code editor is clear",
+    "title": "main.rs - rody-companion - Visual Studio Code",
+    "process": "Code.exe",
+    "patterns": [],
+    "expected": "clear"
+  },
+  {
+    "name": "plain browser page is clear",
+    "title": "Rust programming language — Mozilla Firefox",
+    "process": "firefox.exe",
+    "patterns": [],
+    "expected": "clear"
+  },
+  {
+    "name": "chase online banking",
+    "title": "Online Banking - Chase",
+    "process": "chrome.exe",
+    "patterns": [],
+    "expected": "finance"
+  },
+  {
+    "name": "binance",
+    "title": "Binance - Spot Wallet",
+    "process": "msedge.exe",
+    "patterns": [],
+    "expected": "finance"
+  },
+  {
+    "name": "domain shaped bank title",
+    "title": "mybank.com/login",
+    "process": "chrome.exe",
+    "patterns": [],
+    "expected": "finance"
+  },
+  {
+    "name": "bankruptcy notes are clear",
+    "title": "Bankruptcy filing notes",
+    "process": "notepad.exe",
+    "patterns": [],
+    "expected": "clear"
+  },
+  {
+    "name": "1password process",
+    "title": "Anything at all",
+    "process": "1Password.exe",
+    "patterns": [],
+    "expected": "credentials"
+  },
+  {
+    "name": "bitwarden vault",
+    "title": "Bitwarden — Vault",
+    "process": "chrome.exe",
+    "patterns": [],
+    "expected": "credentials"
+  },
+  {
+    "name": "incognito",
+    "title": "Google — Incognito",
+    "process": "chrome.exe",
+    "patterns": [],
+    "expected": "private_browsing"
+  },
+  {
+    "name": "inprivate",
+    "title": "Whatever - InPrivate",
+    "process": "msedge.exe",
+    "patterns": [],
+    "expected": "private_browsing"
+  },
+  {
+    "name": "env file",
+    "title": ".env - Notepad",
+    "process": "notepad.exe",
+    "patterns": [],
+    "expected": "secrets_file"
+  },
+  {
+    "name": "ssh key",
+    "title": "id_rsa — ~/.ssh",
+    "process": "Code.exe",
+    "patterns": [],
+    "expected": "secrets_file"
+  },
+  {
+    "name": "user pattern payroll",
+    "title": "Company payroll dashboard",
+    "process": "chrome.exe",
+    "patterns": ["payroll"],
+    "expected": "custom_pattern"
+  },
+  {
+    "name": "empty window is clear",
+    "title": "",
+    "process": "",
+    "patterns": [],
+    "expected": "clear"
+  }
+]

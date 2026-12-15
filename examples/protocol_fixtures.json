@@ -23,7 +23,11 @@
         "ok": true,
         "protocol": 1,
         "session": "s-7f3a",
-        "roles": ["chat", "vision", "planner"]
+        "roles": [
+          "chat",
+          "vision",
+          "planner"
+        ]
       }
     }
   },
@@ -33,7 +37,10 @@
       "v": 1,
       "ts": 1765900000100,
       "type": "event.orb",
-      "payload": { "state": "listening", "note": "push-to-talk" }
+      "payload": {
+        "state": "listening",
+        "note": "push-to-talk"
+      }
     }
   },
   {
@@ -42,7 +49,9 @@
       "v": 1,
       "ts": 1765900000200,
       "type": "event.orb",
-      "payload": { "state": "speaking" }
+      "payload": {
+        "state": "speaking"
+      }
     }
   },
   {
@@ -147,12 +156,35 @@
       "type": "event.spotlight",
       "payload": {
         "marks": [
-          { "id": 12, "rect": { "x": 412.0, "y": 208.0, "w": 320.0, "h": 44.0 }, "label": "Search", "role": "edit" },
-          { "id": 13, "rect": { "x": 412.0, "y": 268.0, "w": 120.0, "h": 36.0 }, "label": "Google Search", "role": "button" }
+          {
+            "id": 12,
+            "rect": {
+              "x": 412.0,
+              "y": 208.0,
+              "w": 320.0,
+              "h": 44.0
+            },
+            "label": "Search",
+            "role": "edit"
+          },
+          {
+            "id": 13,
+            "rect": {
+              "x": 412.0,
+              "y": 268.0,
+              "w": 120.0,
+              "h": 36.0
+            },
+            "label": "Google Search",
+            "role": "button"
+          }
         ],
         "ttl_ms": 4000,
         "frame_seq": 18,
-        "origin": [0.0, 0.0]
+        "origin": [
+          0.0,
+          0.0
+        ]
       }
     }
   },
@@ -196,7 +228,10 @@
       "type": "result",
       "payload": {
         "ok": true,
-        "payload": { "text": "Bitcask بيستخدم hash index…", "provider": "pollinations" }
+        "payload": {
+          "text": "Bitcask بيستخدم hash index…",
+          "provider": "pollinations"
+        }
       }
     }
   },
@@ -206,7 +241,130 @@
       "v": 1,
       "ts": 1765900000950,
       "type": "error",
-      "payload": { "code": 4401, "message": "bad bus token" }
+      "payload": {
+        "code": 4401,
+        "message": "bad bus token"
+      }
+    }
+  },
+  {
+    "name": "event.observation",
+    "envelope": {
+      "v": 1,
+      "ts": 1765900000720,
+      "type": "event.observation",
+      "payload": {
+        "summary": "Console shows the same Vite proxy error for 2 minutes",
+        "changed": true,
+        "distance": 19,
+        "error_signature": "vite_proxy_econnrefused_5173",
+        "captured": true
+      }
+    }
+  },
+  {
+    "name": "event.yield",
+    "envelope": {
+      "v": 1,
+      "ts": 1765900000730,
+      "type": "event.yield",
+      "payload": {
+        "run_id": "run-2026-12-15-01",
+        "reason": "mouse_movement",
+        "displacement_px": 31.5,
+        "at_ms": 1765900000730
+      }
+    }
+  },
+  {
+    "name": "event.power hibernate",
+    "envelope": {
+      "v": 1,
+      "ts": 1765900000740,
+      "type": "event.power",
+      "payload": {
+        "state": "hibernate",
+        "by": "voice"
+      }
+    }
+  },
+  {
+    "name": "event.power full pause",
+    "envelope": {
+      "v": 1,
+      "ts": 1765900000745,
+      "type": "event.power",
+      "payload": {
+        "state": "full_pause",
+        "by": "hotkey"
+      }
+    }
+  },
+  {
+    "name": "event.council turn",
+    "envelope": {
+      "v": 1,
+      "ts": 1765900000750,
+      "type": "event.council",
+      "payload": {
+        "council_id": "c-1",
+        "topic": "Rust vs TypeScript for the gateway",
+        "personas": [
+          "rody",
+          "ahmed",
+          "nour"
+        ],
+        "phase": "turn",
+        "speaker": "ahmed",
+        "text": "أرشح Rust للجزء الحرج فقط"
+      }
+    }
+  },
+  {
+    "name": "event.script done",
+    "envelope": {
+      "v": 1,
+      "ts": 1765900000760,
+      "type": "event.script",
+      "payload": {
+        "run_id": "s-42",
+        "name": "nightly_report.py",
+        "lang": "python",
+        "status": "done",
+        "exit_code": 0,
+        "lines": [
+          "fetched 128 rows",
+          "wrote report.csv"
+        ]
+      }
+    }
+  },
+  {
+    "name": "event.skill saved",
+    "envelope": {
+      "v": 1,
+      "ts": 1765900000770,
+      "type": "event.skill",
+      "payload": {
+        "slug": "publish-newsletter-draft",
+        "name": "Publish newsletter draft",
+        "status": "saved",
+        "path": "skills/publish-newsletter-draft",
+        "steps": 6
+      }
+    }
+  },
+  {
+    "name": "event.memory forgotten",
+    "envelope": {
+      "v": 1,
+      "ts": 1765900000780,
+      "type": "event.memory",
+      "payload": {
+        "op": "forgotten",
+        "count": 2,
+        "text": "deleted the last 2 memories"
+      }
     }
   },
   {
@@ -215,7 +373,9 @@
       "v": 1,
       "ts": 1765900001000,
       "type": "ping",
-      "payload": { "uptime_ms": 52300 }
+      "payload": {
+        "uptime_ms": 52300
+      }
     }
   }
 ]

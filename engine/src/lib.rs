@@ -12,6 +12,7 @@ pub mod geometry;
 pub mod hotkeys;
 pub mod orb;
 pub mod privacy;
+pub mod synthetic;
 pub mod protocol;
 pub mod typing;
 

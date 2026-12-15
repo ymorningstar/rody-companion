@@ -145,6 +145,116 @@ impl FrameRing {
     }
 }
 
+/// 64-bit difference hash over a grayscale buffer.
+///
+/// The image is reduced to a 9×8 grid of block means; each bit records whether
+/// the left block is brighter than its right neighbour. Identical screens hash
+/// identically, small cursor moves do not move the hash, and meaningful layout
+/// changes flip a handful of bits — which is exactly what the change gate wants.
+pub fn dhash64(gray: &[u8], width: usize, height: usize) -> u64 {
+    const COLS: usize = 9;
+    const ROWS: usize = 8;
+    if width < COLS || height < ROWS || gray.len() < width * height {
+        return 0;
+    }
+    let mut means = [[0f64; COLS]; ROWS];
+    for (row, means_row) in means.iter_mut().enumerate() {
+        let y0 = row * height / ROWS;
+        let y1 = ((row + 1) * height / ROWS).max(y0 + 1);
+        for (col, cell) in means_row.iter_mut().enumerate() {
+            let x0 = col * width / COLS;
+            let x1 = ((col + 1) * width / COLS).max(x0 + 1);
+            let mut sum = 0u64;
+            let mut count = 0u64;
+            for y in y0..y1 {
+                for x in x0..x1 {
+                    sum += gray[y * width + x] as u64;
+                    count += 1;
+                }
+            }
+            *cell = sum as f64 / count.max(1) as f64;
+        }
+    }
+    let mut hash = 0u64;
+    for row in means.iter() {
+        for col in 0..COLS - 1 {
+            hash <<= 1;
+            if row[col] > row[col + 1] {
+                hash |= 1;
+            }
+        }
+    }
+    hash
+}
+
+/// Hamming distance between two perceptual hashes.
+pub fn hamming(a: u64, b: u64) -> u32 {
+    (a ^ b).count_ones()
+}
+
+/// What the uploader should do with a freshly hashed frame.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GateDecision {
+    /// Upload this frame; `distance` is the Hamming distance from the last one.
+    Upload { distance: u32 },
+    /// Keep it local.
+    Skip { distance: u32 },
+}
+
+/// The zero-waste screen observer: only meaningful change, or an explicit
+/// request, produces an upload.
+#[derive(Debug, Clone)]
+pub struct ChangeGate {
+    threshold: u32,
+    min_interval_ms: u64,
+    last_hash: Option<u64>,
+    last_upload_ms: u64,
+}
+
+impl ChangeGate {
+    pub fn new(threshold: u32, min_interval_ms: u64) -> Self {
+        Self {
+            threshold,
+            min_interval_ms,
+            last_hash: None,
+            last_upload_ms: 0,
+        }
+    }
+
+    pub fn last_hash(&self) -> Option<u64> {
+        self.last_hash
+    }
+
+    /// Decide for `hash` observed at `now_ms`.
+    ///
+    /// - The first frame always uploads.
+    /// - `forced` (user asked, a step needs eyes, an error watch fired) uploads
+    ///   immediately regardless of distance or interval.
+    /// - Otherwise a frame uploads when it differs by more than `threshold`
+    ///   **and** the minimum interval has elapsed.
+    pub fn observe(&mut self, hash: u64, now_ms: u64, forced: bool) -> GateDecision {
+        let distance = match self.last_hash {
+            None => 64,
+            Some(prev) => hamming(prev, hash),
+        };
+
+        let should_upload = if self.last_hash.is_none() || forced {
+            true
+        } else {
+            distance > self.threshold
+                && now_ms.saturating_sub(self.last_upload_ms) >= self.min_interval_ms
+        };
+
+        if should_upload {
+            self.last_hash = Some(hash);
+            self.last_upload_ms = now_ms;
+            GateDecision::Upload { distance }
+        } else {
+            GateDecision::Skip { distance }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -205,6 +315,80 @@ mod tests {
         assert_eq!(ring.nearest(2_600).unwrap().seq, 3);
     }
 
+    /// Descending left-to-right ramp: dHash records "left brighter than
+    /// right", so this image hashes to 64 ones.
+    fn gradient(w: usize, _h: usize, shift: u8) -> Vec<u8> {
+        (0..w * _h)
+            .map(|i| 255u8 - (((i % w) as u32 * 255 / w as u32) as u8).saturating_sub(shift))
+            .collect()
+    }
+
+    /// A clearly different layout: vertical brightness bands instead of a
+    /// horizontal ramp, so the dHash must move many bits.
+    fn vertical_gradient(w: usize, h: usize) -> Vec<u8> {
+        (0..w * h)
+            .map(|i| ((i / w) as u32 * 255 / h as u32) as u8)
+            .collect()
+    }
+
+    #[test]
+    fn identical_screens_hash_identically() {
+        let img = gradient(90, 80, 0);
+        let a = dhash64(&img, 90, 80);
+        let b = dhash64(&img, 90, 80);
+        assert_eq!(a, b);
+        assert_eq!(hamming(a, b), 0);
+    }
+
+    #[test]
+    fn inverted_screen_flips_the_hash() {
+        let img: Vec<u8> = gradient(90, 80, 0).into_iter().map(|v| 255 - v).collect();
+        let a = dhash64(&gradient(90, 80, 0), 90, 80);
+        let b = dhash64(&img, 90, 80);
+        assert_ne!(a, b);
+        assert!(hamming(a, b) > 8, "inversion should move many bits");
+    }
+
+    #[test]
+    fn tiny_images_are_safe() {
+        assert_eq!(dhash64(&[1, 2, 3], 3, 1), 0);
+        assert_eq!(dhash64(&[], 0, 0), 0);
+    }
+
+    #[test]
+    fn gate_uploads_first_then_skips_identical() {
+        let mut gate = ChangeGate::new(6, 1_000);
+        let h = dhash64(&gradient(90, 80, 0), 90, 80);
+        assert_eq!(gate.observe(h, 0, false), GateDecision::Upload { distance: 64 });
+        assert_eq!(gate.observe(h, 2_000, false), GateDecision::Skip { distance: 0 });
+    }
+
+    #[test]
+    fn gate_uploads_meaningful_change_after_interval() {
+        let mut gate = ChangeGate::new(6, 1_000);
+        let a = dhash64(&gradient(90, 80, 0), 90, 80);
+        let b = dhash64(&vertical_gradient(90, 80), 90, 80);
+        gate.observe(a, 0, false);
+        // Distance is large, but the interval has not elapsed.
+        match gate.observe(b, 500, false) {
+            GateDecision::Skip { distance } => assert!(distance > 6),
+            other => panic!("expected skip, got {other:?}"),
+        }
+        match gate.observe(b, 1_500, false) {
+            GateDecision::Upload { .. } => {}
+            other => panic!("expected upload, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn forced_uploads_bypass_distance_and_interval() {
+        let mut gate = ChangeGate::new(64, 10_000);
+        let h = dhash64(&gradient(90, 80, 0), 90, 80);
+        gate.observe(h, 0, false);
+        assert!(matches!(gate.observe(h, 5, true), GateDecision::Upload { .. }));
+        assert_eq!(gate.last_hash(), Some(h));
+    }
+
     #[test]
     fn capture_target_round_trips() {
         let spec = CaptureSpec {
@@ -217,3 +401,4 @@ mod tests {
         assert_eq!(back, spec);
     }
 }
+

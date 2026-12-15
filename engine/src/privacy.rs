@@ -30,6 +30,18 @@ impl Sensitivity {
         !matches!(self, Sensitivity::Clear)
     }
 
+    /// Stable string used by the shared cross-language case corpus.
+    pub fn kind(&self) -> &'static str {
+        match self {
+            Sensitivity::Clear => "clear",
+            Sensitivity::Finance(_) => "finance",
+            Sensitivity::Credentials(_) => "credentials",
+            Sensitivity::PrivateBrowsing(_) => "private_browsing",
+            Sensitivity::CustomPattern(_) => "custom_pattern",
+            Sensitivity::SecretsFile(_) => "secrets_file",
+        }
+    }
+
     pub fn reason(&self) -> Option<&str> {
         match self {
             Sensitivity::Clear => None,
@@ -243,5 +255,29 @@ mod tests {
     #[test]
     fn empty_inputs_are_clear() {
         assert_eq!(classify("", "", &[]), Sensitivity::Clear);
+    }
+
+    /// The same corpus the Python daemon's blindfold test reads. If either side
+    /// changes a rule, one of the two suites fails.
+    #[test]
+    fn shared_case_corpus_matches() {
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../examples/privacy_cases.json");
+        let raw = std::fs::read_to_string(path).expect("privacy corpus exists");
+        let cases: Vec<serde_json::Value> = serde_json::from_str(&raw).unwrap();
+        assert!(cases.len() >= 10);
+        for case in cases {
+            let name = case["name"].as_str().unwrap();
+            let title = case["title"].as_str().unwrap();
+            let process = case["process"].as_str().unwrap();
+            let expected = case["expected"].as_str().unwrap();
+            let patterns: Vec<String> = case["patterns"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|v| v.as_str().unwrap().to_string())
+                .collect();
+            let verdict = classify(title, process, &patterns);
+            assert_eq!(verdict.kind(), expected, "case `{name}`");
+        }
     }
 }

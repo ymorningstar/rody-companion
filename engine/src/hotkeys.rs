@@ -204,13 +204,16 @@ fn vk_name(vk: u8) -> String {
     }
 }
 
-/// The four default global chords from SPEC §3.1.
+/// The five default global chords from SPEC §3.1.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct DefaultBindings {
     pub push_to_talk: Hotkey,
     pub abort: Hotkey,
     pub mute: Hotkey,
     pub command_bar: Hotkey,
+    /// The only way out of hibernate: deliberately distinct from every other
+    /// chord so a half-asleep hand cannot leave it by accident.
+    pub wake: Hotkey,
 }
 
 impl Default for DefaultBindings {
@@ -220,6 +223,7 @@ impl Default for DefaultBindings {
             abort: Hotkey::parse("Ctrl+Shift+X").unwrap(),
             mute: Hotkey::parse("Ctrl+Shift+M").unwrap(),
             command_bar: Hotkey::parse("Ctrl+Shift+K").unwrap(),
+            wake: Hotkey::parse("Ctrl+Alt+R").unwrap(),
         }
     }
 }
@@ -230,14 +234,16 @@ pub const HK_PUSH_TO_TALK: i32 = 1;
 pub const HK_ABORT: i32 = 2;
 pub const HK_MUTE: i32 = 3;
 pub const HK_COMMAND_BAR: i32 = 4;
+pub const HK_WAKE: i32 = 5;
 
 impl DefaultBindings {
-    pub fn as_list(&self) -> [(i32, Hotkey, &'static str); 4] {
+    pub fn as_list(&self) -> [(i32, Hotkey, &'static str); 5] {
         [
             (HK_PUSH_TO_TALK, self.push_to_talk, "push-to-talk"),
             (HK_ABORT, self.abort, "abort-all"),
             (HK_MUTE, self.mute, "mute"),
             (HK_COMMAND_BAR, self.command_bar, "command-bar"),
+            (HK_WAKE, self.wake, "wake-from-hibernate"),
         ]
     }
 }
@@ -318,6 +324,12 @@ mod tests {
             assert_ne!(hk.mods, 0);
         }
         assert_eq!(b.abort.canonical(), "Ctrl+Shift+X");
+        assert_eq!(b.wake.canonical(), "Ctrl+Alt+R");
+        // The wake chord must not collide with any other binding.
+        assert_ne!(b.wake, b.push_to_talk);
+        assert_ne!(b.wake, b.abort);
+        assert_ne!(b.wake, b.mute);
+        assert_ne!(b.wake, b.command_bar);
     }
 
     #[test]
