@@ -1,78 +1,87 @@
 # Rody · رودي
 
-**A spaceship-HUD companion for Windows that listens, sees, speaks Egyptian Arabic + English, and drives the desktop under your hand — at conversation latency, with a hard privacy floor.**
+**A local-first Windows companion that listens, sees, speaks English and Egyptian Arabic, and drives your desktop under your hand — with a hard privacy floor and an explicit “your turn” at every human-only gate.**
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-7ef2a8)](LICENSE)
 [![CI](https://github.com/ymorningstar/rody-companion/actions/workflows/ci.yml/badge.svg)](https://github.com/ymorningstar/rody-companion/actions/workflows/ci.yml)
-[![Local-First](https://img.shields.io/badge/Local--First-offline--capable-38e1ff)](#privacy-is-a-floor)
+[![Release](https://img.shields.io/badge/Release-v0.1.0-38e1ff)](https://github.com/ymorningstar/rody-companion/releases)
+[![Local-First](https://img.shields.io/badge/Local--First-offline--capable-7ef2a8)](#privacy-is-a-floor)
 [![Windows 11](https://img.shields.io/badge/Windows-11-38e1ff)](https://www.microsoft.com/windows)
 [![Rust 1.88+](https://img.shields.io/badge/Rust-1.88%2B-ffb45c)](engine/)
 
 ![Live Demo](docs/demo.gif)
 
-*The recording above is the real React HUD talking to the real Python daemon: push-to-talk, a ghost-rehearsed booking run with spotlight brackets, live screen whiteboard annotations, the human auto-yield prompt, a proactive nudge from the local engine, hibernate/wake, the Command Center and the first-run wizard.*
+*The recording above is the shipped React HUD talking to the shipped Python daemon: English chrome by default, push-to-talk, a ghost-rehearsed booking run with spotlight brackets, the whiteboard, human auto-yield and steering, the Quick Command bar (`Ctrl+Shift+K`), a proactive nudge, the human-only **Open Watch / Hand Back** gate, hibernate/wake, the Live Agent Workspace, Memory & Twin, the crew, the two language switches, and the first-run wizard.*
 
 ---
 
-## What it is
+## What this actually is
 
-Rody is **not** another chat window. It is two cooperating processes on your machine:
+Rody is two cooperating processes on one machine:
 
-- a **transparent, click-through overlay** with a living reactor orb, sprouting HUD cards, an on-screen highlighter and a two-way chalkboard layer;
-- a **local daemon** that owns speech, vision, memory, schedules and computer-use planning.
+- **Engine A — the shell.** A transparent, no-activate, per-pixel click-through Tauri v2 window with a living orb, sprouting cards, a UIA spotlight and a two-way chalkboard. Rust owns everything Windows treats as latency: tagged `SendInput`, capture, hotkeys and the human-presence hooks.
+- **Engine B — the daemon.** Python owns speech, vision gating, memory, schedules, providers, the sandbox, MCP, the agent loop and the long-horizon orchestrator.
 
-Only the orb and open cards accept clicks. The rest of your desktop stays exactly as it was. When a human hand moves the physical mouse during automation, Rody freezes in under 15 ms and asks what you want to do — it never fights you for the wheel.
+They meet over an authenticated localhost WebSocket. Only the orb and open cards accept clicks. When a physical hand touches the mouse or keyboard during automation, Rody freezes in under 15 ms and asks what you want — it never fights you for the wheel.
 
 ```mermaid
 flowchart LR
-    subgraph A["Engine A · Rody shell (Tauri v2 / Rust / React 19)"]
-        O[Transparent overlay + orb]
+    subgraph A["Engine A · Tauri v2 / Rust / React 19"]
+        O[Overlay · orb · whiteboard]
+        N[platform.rs · tagged Win32]
+        C[GDI capture · PNG · dHash]
         H[Hotkeys · presence hooks]
-        T[Tagged SendInput typing]
-        C[GDI capture + dHash]
-        CC[Command Center + wizard]
+        CC[Mission Control · Quick Command]
     end
-    subgraph B["Engine B · Rody daemon (Python 3.14)"]
+    subgraph B["Engine B · Python 3.14"]
         V[VAD · STT · TTS router]
-        G[Provider gateway · vault]
+        G[Gateway · vault · budgets]
         M[SQLite memory · twin]
-        F[Computer-use FSM · ghost]
-        S[Cron · proactive · sandbox]
-        R[Mobile remote · QR]
+        L[AgentLoop · Orchestrator]
+        E[Egress guard · sandbox · MCP]
+        S[Cron · proactive · gifts]
+        R[Mobile remote · webhooks]
     end
     A -- "authenticated localhost WebSocket" --> B
-    B -- "event.orb · step · annotate · shell_exec" --> A
-    B --> RL[(SQLite)]
-    B --> OS[(Local models)]
+    B -- "orb · step · annotate · shell_exec" --> A
+    B --> DB[(SQLite + user JSON)]
+    B --> X[(Local models)]
+    L --> N
+    E --> NET[(Allowlisted network)]
 ```
 
-### The pieces you will actually notice
+### The pieces you feel
 
 | | |
 |---|---|
-| **Living orb** | Six states — dormant, listening, thinking, speaking, acting, nudge — approved by a closed state machine, never painted by the renderer. |
-| **Whiteboard** | Rody draws arrows, circles, underlines and numbered callouts over your real screen while it explains, animated stroke-by-stroke. |
-| **Draw-to-Ask** | `Ctrl+Shift+D` turns the overlay into a pencil. Circle anything; the crop prompt goes to the vision role. |
-| **Eyes that can point** | UIAutomation tree + numbered Set-of-Mark badges, capped and deduplicated, so a click targets a real control. |
-| **A council** | Rody, Ahmed and Nour debate in parallel, then speak in turn with distinct voices; you can interrupt by voice. |
-| **Memory you can edit** | Facts go to SQLite (FTS5 + vectors), `USER_TWIN.json` and `USER_MEMORY.md`. "انسى الكلام ده" hard-deletes from all three. |
-| **A quiet worker** | Schedules ("فكرني بعد نص ساعة", "كل يوم 9 الصبح") run in the background, stay silent in hibernate, and queue their alerts for wake. |
+| **English first, Arabic equal** | `ui_language` (`en` default / `ar`) switches the overlay, Mission Control, wizard, tray, mobile page and `dir`/`rtl` live. `speech_language` (`en` default / `ar-EG` / `auto`) independently controls what Rody says and how personas write. |
+| **A real computer-use loop** | Observe the active window + live UIAutomation Set-of-Mark → plan JSON → 3-tier risk gate → ghost rehearsal → tagged Win32 dispatch → verify the screen → continue to `finish()`. |
+| **Capable Win32 actions** | `mouse_move`, `mouse_click` (left/right/double), `mouse_drag`, `mouse_scroll`, `press_hotkey`, `focus_window`, `open_app`, `get_active_window`, `capture_screen_region`, `capture_full_screen`, Unicode typing. |
+| **Your turn, always** | Login, 2FA, CAPTCHA and passkeys pause into `PAUSED_HANDOFF`. Rody never solves or bypasses them: **Open Watch**, finish it yourself, **Hand Back to Rody**. |
+| **A shadow browser** | Long web tasks can run in an isolated Playwright profile under `%LOCALAPPDATA%\Rody\browser_profiles\` — separate cookies, separate tabs, no hijacking your Chrome. |
+| **A crew that owns steps** | The long-horizon orchestrator assigns plan steps across Rody, Ahmed and Nour with role attribution, and checkpoints `STATE.json` after every completed step. |
+| **A whiteboard** | Arrows, circles, underlines, boxes, freehand and numbered callouts drawn over the real screen while Rody explains. `Ctrl+Shift+D` turns the overlay into a pencil for **Draw-to-Ask**. |
+| **A Live Agent Workspace** | Streaming script output, interactive stdin, pause/steer/hand-back/kill, and an egress log of every domain a tool touched. |
+| **Memory you can edit** | Facts go to SQLite (FTS5 + vectors), `USER_TWIN.json` and `USER_MEMORY.md`. “Forget” is a hard delete everywhere; incognito writes nothing. |
+| **Zero-terminal install** | A bundled `Rody.exe` mints a bus token, starts the daemon hidden, waits for one-click runtime setup on a clean machine, and never crash-loops before the venv exists. |
 
 ---
 
 ## Install
 
-### 1 · The one-click way (Windows 11)
+### Release artifacts (recommended)
 
-1. Build the installer (`npm run tauri build` in `app/`) or use a release artifact.
-2. Run the NSIS `Rody_0.1.0_x64-setup.exe` (2.0 MiB) or the MSI `Rody_0.1.0_x64_en-US.msi` (3.0 MiB). Double-click the app: no terminal, no ports, no tokens.
-3. The shell mints a private bus token in memory, starts the daemon hidden with `CREATE_NO_WINDOW`, watches it, and stops it when Rody quits.
-4. The four-step welcome wizard appears: language and voice, mind connection, local component setup (one click, progress bar), privacy and style.
-5. If Python audio/vision components are missing, the wizard installs them into `%LOCALAPPDATA%\Rody\venv` — still without a terminal.
+Download from [Releases](https://github.com/ymorningstar/rody-companion/releases):
 
-The tray icon gives you *Open*, *Sleep*, *Settings* and *Quit nicely*.
+- `Rody_0.1.0_x64-setup.exe` — NSIS installer
+- `Rody_0.1.0_x64_en-US.msi` — MSI
+- `Rody-portable.exe` — the unsigned portable shell
 
-### 2 · Developer setup (from a git clone)
+Double-click and follow the four-step wizard. No terminal, no ports, no tokens to copy. The first run offers a one-click runtime setup that creates `%LOCALAPPDATA%\Rody\venv` and installs the daemon with `.[voice,vision]`, with live progress in the wizard.
+
+> The binaries are unsigned. Windows SmartScreen may ask you to confirm the publisher; the source and workflows are in this repository.
+
+### Developer setup
 
 ```powershell
 git clone https://github.com/ymorningstar/rody-companion.git
@@ -82,7 +91,7 @@ cd rody-companion
 ```powershell
 cd daemon
 uv venv --python 3.14 .venv
-uv pip install --python .venv\Scripts\python.exe -e .
+uv pip install --python .venv\Scripts\python.exe -e ".[dev]"
 ```
 
 ```powershell
@@ -94,99 +103,91 @@ $env:RODY_BUS_TOKEN="pick-a-long-random-string"
 ```powershell
 cd ..\app
 npm install
-npm run dev            # HUD at http://localhost:5173/?window=overlay
+npm run dev            # http://localhost:5173/?window=overlay
 ```
-
-For the native shell:
 
 ```powershell
 cd src-tauri
-cargo run              # or: npm run tauri build
+cargo run              # or, from app/: npm run tauri build
 ```
 
-Set `VITE_RODY_TOKEN` to the same value as `RODY_BUS_TOKEN` when running the browser HUD against a developer daemon.
+Set `VITE_RODY_TOKEN` and `VITE_RODY_WS` to match the daemon when running the browser HUD against a developer daemon.
 
-### Optional capability packs
+### Optional packs
 
-Everything degrades cleanly; install only what your machine can run.
+Everything degrades honestly; install only what the machine can run.
 
 ```powershell
-# local ears (Whisper) + online neural voice + audio devices
-uv pip install --python .venv\Scripts\python.exe -e ".[voice]"
-
-# screen reading / UIA
-uv pip install --python .venv\Scripts\python.exe -e ".[vision]"
-
-# same-voice cloning with a 5 s reference clip (RTX 4050 or better)
-uv pip install --python .venv\Scripts\python.exe -e ".[tts-cloning]"
+uv pip install --python .venv\Scripts\python.exe -e ".[voice]"          # Whisper, edge-tts, sherpa, miniaudio
+uv pip install --python .venv\Scripts\python.exe -e ".[vision]"         # UIAutomation + Pillow
+uv pip install --python .venv\Scripts\python.exe -e ".[tts-cloning]"    # Chatterbox/XTTS reference voice
+uv pip install --python .venv\Scripts\python.exe -e ".[web]"            # isolated Playwright browser
 ```
 
-`rody doctor` (or the wizard's *فحص ذكي تلقائي*) tells you exactly what is present and what is missing, with a one-line fix each.
+`rody doctor` (or the wizard’s device check) reports exactly what is present, what is missing and the one-line fix.
 
 ---
 
 ## Everyday use
 
-### Talk, type, draw
+### Keys
 
-| Shortcut | What it does |
+| Shortcut | Action |
 |---|---|
-| `Ctrl+Alt+X` | Talk / push-to-talk (hold or toggle, your choice) |
-| `Ctrl+Alt+D` | Voice dictation into the focused field |
+| `Ctrl+Shift+Space` | Push-to-talk (configurable) |
+| `Ctrl+Alt+Space` | Voice dictation into the focused field |
+| `Ctrl+Shift+K` | Quick Command bar, anywhere |
 | `Ctrl+Shift+D` | Draw-to-Ask whiteboard |
-| `Ctrl+Shift+X` / `Esc` | Instant abort of everything |
+| `Ctrl+Shift+X` | Instant abort |
 | `Ctrl+Alt+R` | Wake from hibernate (the only way out) |
 | `Ctrl+Shift+M` | Sleep / mute |
-| `Ctrl+Shift+K` | Command bar |
 
-Arabic and English type through `KEYEVENTF_UNICODE`, so a laptop keyboard layout cannot corrupt either script. Every synthetic event carries a `dwExtraInfo` tag; any untagged mouse movement or key press while Rody acts is a human taking over.
+Hotkeys are re-registered live from Settings (`hotkey_ptt`, `hotkey_abort`, `hotkey_wake`). Arabic and English type through `KEYEVENTF_UNICODE`, so a laptop layout cannot corrupt either script. Every synthetic event carries `dwExtraInfo = RODY_TAG`; any untagged input during a run is a human taking over.
 
-### Three listening moods
+### Three listening modes
 
-- **بالاسم بس** — wake word `"رودي" / "Rody"`, plus a six-second follow-up window so you do not repeat the name each turn.
-- **يسمعك دايماً (ambient)** — complete utterances are transcribed; a local tact gate intervenes only for questions, frustration or actionable goals — and never during calls, media, DND or a snooze.
-- **السبات (hibernate)** — microphone, capture and nudges off; cron, MCP and background scripts keep running silently until `Ctrl+Alt+R`.
+- **Name only** — wake word “Rody” / “رودي”, with a short follow-up window.
+- **Ambient** — complete utterances are transcribed; a local tact gate intervenes only for questions, frustration or actionable goals, never during calls, media, DND or snooze.
+- **Hibernate** — mic, capture and nudges off; cron, MCP, sandbox and Telegram keep running silently until `Ctrl+Alt+R`.
 
 ### Computer use without surprises
 
-1. Ask in your own words. Rody plans with numbered marks.
-2. **Ghost rehearsal** (`agent.rehearse`) shows every bracket, the exact text and the risk level before anything is dispatched. Red steps are never auto-approved.
-3. Move your mouse mid-run — automation freezes, a card sprouts, and you can *Resume*, *Steer* or *Abort*.
-4. The blindfold halts capture instantly on banking, password managers, private browsing and `.env` files; both processes classify from the same shared corpus.
+1. Ask in your own words. Rody captures the active window and live UIA marks, then plans against those marks only — a hallucinated click is rejected before dispatch.
+2. **Ghost rehearsal** draws every bracket, the exact text and the risk level first. Red steps always require confirmation; Yellow can be trusted explicitly.
+3. Move your mouse mid-run — the presence hook freezes the loop and offers *continue*, *edit step* or *abort*.
+4. On a login, 2FA, CAPTCHA or passkey prompt the run enters `PAUSED_HANDOFF`; the card offers **Open Watch** and **Hand Back to Rody**.
+5. The blindfold halts capture on banking, password managers, private browsing and secret files; both processes classify from the same `examples/privacy_cases.json`.
 
-### Schedules and reminders
+### The long-horizon route
 
-Spoken or typed:
+Goals that are not UI-shaped (build, refactor, research, files, multi-step dev work) go through the orchestrator instead of the screen loop. It plans across four avenues — an existing tool, UIA/browser, sandbox code, research — assigns each step to a crew member, and writes `STATE.json` after every checkpoint. A crash resumes at the next pending step. The same loop powers `/api/webhook/orchestrate` and the mobile **Start task** button.
 
-- *"فكرني بعد نص ساعة أشرب مية"* → a one-shot task, persisted, fires once and stops.
-- *"كل يوم الساعة 9 الصبح قولي صباح الخير"* → a daily task.
-- *"every monday at 10 pm"* → weekly.
+### Schedules, gifts and the quiet worker
 
-A real asyncio tick loop checks due tasks every couple of seconds, executes `script:` tasks through the sandbox and `say:` tasks through the proactive emitter, records history, and queues alerts during hibernate. The Command Center lists everything with **تشغيل الآن** and **حذف**.
+Spoken or typed schedules — *“remind me in half an hour”*, *“every day at 9 am”*, *“every monday at 10 pm”* — persist and fire during hibernate. `script:` tasks run in the sandbox, `say:` tasks go through the proactive emitter, and alerts queue for wake. With `night_shift` enabled, Rody reads allowlisted folders only and leaves a gift in `gifts/<date>/`; accepting copies files with a `.bak` backup.
 
-### The crew and the council
+### Mobile control and webhooks
 
-`PERSONAS.json` defines unlimited personas, each with a per-tier voice. The shipped trio:
+The **Mobile** card starts a LAN HTTP companion: scan the QR (rendered as a safe `<img>`, never `dangerouslySetInnerHTML`), enter the 6-digit PIN, then chat, start/approve/steer/abort tasks, manage schedules and toggle power. Wrong PINs return `401` and stay locked — the page only unlocks on a real `200` with `ok === true`. It ships in English and Arabic with `dir` switching.
 
-- **Rody** — fast, warm Egyptian co-pilot.
-- **Ahmed** — calm security and architecture reviewer.
-- **Nour** — creative strategist.
+Authenticated webhooks wake named workflows from external tools:
 
-`council.run` lets them answer in parallel and speak sequentially in their own voices; a voice barge-in stops the current speaker and routes your remark into the next round.
+```powershell
+$body = '{"goal":"Refresh the changelog and open a PR"}'
+$sig = (Get-FileHash -InputStream ([IO.MemoryStream]::new([Text.Encoding]::UTF8.GetBytes($body))) -Algorithm SHA256).Hash
+curl --noproxy '*' -X POST http://127.0.0.1:<port>/api/webhook/orchestrate `
+  -H "X-Rody-Webhook: <token>" -H "Content-Type: application/json" -d $body
+```
 
-### Memory, forgetting and incognito
+`X-Rody-Signature` (HMAC-SHA256 of the body with the webhook token) is accepted instead of the bearer token. The registered workflows are `orchestrate`, `research` and `script`; unknown names are refused.
 
-`memory.add`, `memory.search`, `memory.forget_last`, `memory.purge`, `memory.incognito` — plus the same operations from voice. The extractor writes durable facts after each turn, skipping secret-bearing lines; **Incognito Turn** suppresses writes entirely. The Markdown mirror is regenerated after every change, so nothing lingers in a file you cannot see.
+### Sandbox, MCP, skills and crew
 
-### Mobile remote
-
-The `الموبايل` card starts a LAN HTTP companion: scan the SVG QR, enter the 6-digit PIN, then talk or type from the phone, toggle hibernate, switch listening mode, or abort a run. Every path fails closed — a missing or wrong token/PIN returns `401`, and the command allowlist refuses everything else.
-
-### Sandbox, MCP and gifts
-
-- `scripts.run` executes Python / PowerShell / Node inside a per-run workspace with a stripped environment, output cap, timeout and kill switch.
-- The MCP client speaks stdio JSON-RPC (`initialize → tools/list → tools/call`), and every tool output passes the redaction firewall.
-- Opt-in **Night Explorer** reads allowlisted folders only and writes gifts to `gifts/<date>/`; accepting a gift copies with a `.bak` backup. Nothing live is mutated unattended.
+- `scripts.run` executes Python/PowerShell/Node in a per-run workspace with a stripped environment, output cap, timeout, kill switch and streaming stdin.
+- URLs embedded in scripts or passed to MCP tool arguments are inspected by the **egress guard** (allowlist, blocklist, private ranges, secret-leak check) before anything runs; contacted domains land in History.
+- The MCP client speaks stdio JSON-RPC (`initialize → tools/list → tools/call`) and redacts every tool output.
+- The skill forge distils a successful run into `SKILL.md`, `workflow.yaml` and a generated, compiled `run.py`; importing/exporting uses the same frontmatter shape.
+- `PERSONAS.json` defines unlimited personas with per-tier voices, gender and dialect. The council lets Rody, Ahmed and Nour answer in parallel and speak in turn.
 
 ---
 
@@ -194,93 +195,113 @@ The `الموبايل` card starts a LAN HTTP companion: scan the SVG QR, enter 
 
 ```powershell
 rody doctor --json          # hardware + configuration report
-rody providers              # all 64 endpoints
+rody providers              # every declared endpoint
 rody routes --check         # role chains and availability
 rody memory search "coffee"
 rody memory forget --match القهوة
 rody twin show
-rody cron add standup "كل يوم 9 الصبح" "say:standup thirty seconds"
+rody cron add standup "every day at 9 am" "say:standup thirty seconds"
 rody cron list
 rody vault set provider:groq        # reads the secret from stdin if omitted
 rody personas list
-rody config set theme amber
+rody config set ui_language ar
+rody config set speech_language ar-EG
 rody autostart status
 rody skills list
 rody history --kind script
 rody power set hibernate
 ```
 
-`--json` is global and machine-readable for every command that returns structure.
+`--json` is global and machine-readable for every structured command.
 
 ---
 
 ## Configuration
 
-Settings live in `%LOCALAPPDATA%\Rody\RODY_CONFIG.json`, validated and editable from the Command Center or by voice (`"كبر الكورة"`, `"خلي الثيم أغمق"`, `"خليك بالاسم بس"`).
+Settings live in `%LOCALAPPDATA%\Rody\RODY_CONFIG.json`, validated and editable from Mission Control or by voice.
 
-| Area | Values |
+| Key | Values |
 |---|---|
+| `ui_language` | `en` (default), `ar` — interface chrome, tray, mobile page, `dir` |
+| `speech_language` | `en` (default), `ar-EG`, `auto` — spoken replies and persona language |
+| `reply_output` | `both`, `text`, `voice` |
 | `listening_mode` | `wake_word`, `ambient`, `hibernate` |
 | `tts_tier` | `auto`, `cloning`, `streaming`, `online` |
-| `humor_dial` | `0.0` – `1.0`, clamps playful/excited and forces serious under stress |
 | `blindfold_mode` | `strict`, `relaxed` |
 | `ghost_mode` | preview before dispatch |
 | `night_shift` | opt-in morning gifts |
 | `trust_yellow` | auto-accept non-destructive edits (Red is still confirmed) |
+| `mcp_servers` | `name=command args;other=command args`, or a JSON object |
+| `gift_folders` | extra allowlisted folders for the night shift |
 
-Environment variables (see [`.env.example`](.env.example)) cover the daemon port/token, role routes (`RODY_ROUTE_FAST_VOICE`, `RODY_ROUTE_DEEP_WORKER`, …), daily request/token budgets and the `RODY_MASTER_KEY` override for the credential vault.
+Environment variables (see [`.env.example`](.env.example)) cover the bus, role routes, budgets, languages, `RODY_DEMO_URL`, `RODY_EGRESS_ALLOW` / `RODY_EGRESS_BLOCK`, `RODY_MCP_SERVERS`, Telegram, and the vault master-key override.
+
+Loopback traffic explicitly bypasses system/VPN proxies (`proxy=None` for websockets, an empty `ProxyHandler` for urllib), so a corporate proxy cannot break the local bus with HTTP 400.
 
 ### Providers
 
-64 endpoints are declared as facts — OpenAI-compatible, Anthropic and local dialects; bearer, `x-api-key`, `api-key`, GCP and keyless. Routing supports per-role fallback chains, a circuit breaker (5 failures / 60 s → open 120 s), `429/5xx` hopping with jitter, and a persisted daily budget. Keys live in an AES-256-GCM vault whose master secret comes from Windows Credential Manager; plaintext keys never touch disk or logs. Provider metadata is data only — no vendor SDK is bundled.
-
-Free and local first: **Pollinations** needs no key, **Ollama / LM Studio / llama.cpp** run locally. Everything else is bring-your-own-key.
+The catalog declares OpenAI-compatible, Anthropic and local dialects with bearer, `x-api-key`, `api-key`, GCP, OAuth and keyless auth. Routing supports per-role fallback chains, a circuit breaker, `429/5xx` hopping with jitter, and a persisted daily budget. Keys live in an AES-256-GCM vault (PBKDF2-SHA256, per-record associated data) whose master secret comes from Windows Credential Manager; plaintext keys never touch disk or logs. **Pollinations** needs no key; **Ollama / LM Studio / llama.cpp** stay local.
 
 ---
 
 ## Measured, not claimed
 
-Captured while building this repository on Windows 11 (RTX 4050 Laptop, 16 GB RAM):
+Captured on Windows 11 (RTX 4050 Laptop, 16 GB RAM) while building this repository:
 
 | What | Result |
 |---|---|
-| Rust engine | **86 tests** — orb FSM, hit geometry, DPI/absolute transforms, hotkeys, presence detector, surrogate-safe typing, dHash gate, 21-message protocol |
-| Python daemon | **155 tests** — vault tampering, redaction, routing/breaker/budget, segmenter, VAD, echo guard, emotion router, whiteboard/marks, blindfold parity, FSM/risk, memory/forget/incognito, cron (including one-shot), MCP stdio, sandbox, council, orchestrator, remote fail-closed, live WebSocket auth + abort concurrency |
-| React HUD | **18 vitest cases** plus `tsc --noEmit` |
-| Static gates | `ruff` clean, `mypy` clean on 70 modules |
-| Demo | `docs/demo.gif`, **2.3 MB**, 24 real Playwright frames |
-| Protocol corpus | 21 message types, parsed by both Rust and Python from the same fixture file |
+| Python daemon | **193 tests** — vault tampering, redaction, routing/breaker/budget, i18n defaults and Arabic switching, observer fingerprints, handoff FSM, egress guard, audio mime/decode, personas, settings, store SQL safety, memory/forget/incognito, cron, MCP stdio, sandbox streaming, council, orchestrator, remote fail-closed + HMAC, live WebSocket auth and abort concurrency |
+| Rust engine | **91 tests** — orb FSM, hit geometry, DPI/absolute transforms, negative/degenerate inputs, hotkeys, presence detector, surrogate-safe typing, dHash/ring gates, 21-message protocol |
+| React HUD | **23 vitest cases** plus `tsc --noEmit` and `vite build` |
+| Static gates | `ruff` clean; `mypy` clean on **80 modules** |
+| Demo | `docs/demo.gif`, **2.3 MB**, 28 real Playwright frames |
+| Wire protocol | 21 message types, parsed by both Rust and Python from one shared corpus |
 
-### Honest limitations
+### Honest limits
 
-- **Audio and vision need optional packs.** Whisper, Silero, cloning TTS and UIA are real adapters, but they require the extras and a desktop session. CI runs without a microphone, GPU or WebView2.
-- **Live mouse control is partially wired.** Typing is injected through tagged `SendInput`; `mouse_click` is emitted by the executor but the shell rejects it until the native mouse command lands — the run reports the failure instead of pretending.
-- **The installer ships the native shell, not the Python sources yet.** A verified local build produced `app/src-tauri/target/release/bundle/nsis/Rody_0.1.0_x64-setup.exe` (2.02 MiB) and `.../msi/Rody_0.1.0_x64_en-US.msi` (3.00 MiB); release compilation needs ~4 GB of headroom (one job was used here). The single-exe supervisor expects the `daemon/` tree next to it (or `RODY_DAEMON_DIR`), so a redistributable installer must add the engine as a bundled resource — the code path exists, the packaging step is the remaining gap and is stated plainly rather than shipped half-working.
-- **Tunnels are yours to choose.** The mobile remote serves LAN over HTTP; putting it on the internet requires your own Cloudflare/Tailscale tunnel and is deliberately not automated here.
-- **The 800 ms first-audio budget is a design contract**, measured by the ledger on hardware where the voice stack is installed. It is not verified in this environment.
-- Unattended automation remains a sharp tool: ghost mode, the Red gate and the physical auto-yield are the defaults for a reason.
+- **Live desktop work needs a real Windows session.** Input and capture compile and run, but CI has no interactive desktop; the unit tests cover geometry/gating, not a physical click.
+- **Optional models are optional.** Whisper, sherpa, Chatterbox and UIA need their extras. Without them Rody reports *why* and stays usable as a text companion.
+- **The shadow browser needs Playwright + a Chromium install.** It is isolated and optional; the daemon boots without it.
+- **Audio first-audio budgets are design contracts**, measured on hardware where the voice stack is installed — not in CI.
+- **No CAPTCHA/2FA solving, ever.** Those are handoffs by design, not missing features.
+- **No tunnel is created for you.** The mobile page is LAN HTTP; internet exposure is your own Cloudflare/Tailscale decision.
+- **Binaries are unsigned.** SmartScreen may warn; hashes and source are public.
+- Unattended automation remains sharp: ghost mode, Red confirmation and physical auto-yield are defaults for a reason.
 
 ---
 
 ## Privacy is a floor
 
-- Banking, password managers, private browsing and secrets files are blindfolded **in both processes**, from the same `examples/privacy_cases.json`.
-- The clipboard and draw-to-ask captures are gated by that blindfold and scrubbed by the redaction firewall.
-- Screenshot frames live in memory; the frame ring is bounded and never uploaded unless the change gate or an explicit request says so.
-- "Forget" is a hard delete across SQLite, the vector index and the Markdown mirror.
-- No telemetry. The only outbound traffic is the provider call you configured (and the mobile/bridge features you enable).
+- Banking, password managers, private browsing and secret files are blindfolded in both processes from the same corpus.
+- Clipboard and Draw-to-Ask captures are gated by the blindfold and scrubbed by the redaction firewall.
+- Screenshot frames live in memory; the ring is bounded and nothing is uploaded unless the change gate or an explicit request says so.
+- Egress is checked before a tool contacts a host, and the domain is recorded in History.
+- “Forget” hard-deletes from SQLite, the vector index and the Markdown mirror; incognito writes nothing.
+- No telemetry. The only outbound traffic is the provider call you configured and the bridges you explicitly enable.
 - Red actions (delete, payment, credentials, registry, shell) always require explicit confirmation and are impossible in hibernate.
 
 ## Troubleshooting
 
 | Symptom | Fix |
 |---|---|
-| HUD says *الدمون مش شغال* | Start `python -m rody serve` (dev) or relaunch `Rody.exe` (packaged). Check `%LOCALAPPDATA%\Rody\logs\daemon.log`. |
-| No voice, text works | Install the `voice` extra; run **فحص ذكي**; confirm the mic in Windows Sound settings. |
-| `401` on the bus | The shell token and daemon token differ. Relaunch the shell so it mints/passes a matching token. |
-| Provider fails | `rody routes --check`, then add a key or switch to Pollinations/Ollama. |
-| Automation pauses immediately | That is the human-presence detector: a physical mouse/key took over. Resume or steer. |
-| Mobile page `401` | Scan a fresh QR; the token rotates, and the 6-digit PIN is required for commands. |
+| HUD says *Daemon is not running* | Start `python -m rody serve` (dev) or relaunch `Rody.exe`. Check `%LOCALAPPDATA%\Rody\logs\daemon.log`. |
+| First launch never reaches the orb | Finish the wizard’s one-click runtime; the supervisor intentionally waits instead of crash-looping before `%LOCALAPPDATA%\Rody\venv` exists. |
+| No voice, text works | Install the `voice` extra, run the device check, confirm the Windows input/output devices. |
+| `401` on the bus | Shell and daemon tokens differ. Relaunch the shell so it mints/passes a matching token. |
+| Provider fails | `rody routes --check`, add a key, or switch to Pollinations/Ollama. |
+| Automation pauses immediately | That is the human-presence detector: a physical mouse/key took over. Continue, steer or abort. |
+| Mobile page `401` | Scan a fresh QR; the token rotates, and the 6-digit PIN is required for every command. |
+| Webhook `404` | The workflow name is not registered. Use `orchestrate`, `research` or `script`. |
+
+## Building the release artifacts
+
+```powershell
+cd app
+npm ci
+npm run tauri build
+```
+
+Artifacts land in `app/src-tauri/target/release/bundle/` (NSIS + MSI) and the portable binary in `app/src-tauri/target/release/`. The tag-driven `.github/workflows/release.yml` builds the same set on `windows-latest`, uploads them as workflow artifacts and attaches them to the GitHub Release.
 
 ## License
 
