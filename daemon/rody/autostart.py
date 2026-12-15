@@ -27,24 +27,24 @@ class WindowsRegistry:
         self.key_path = key_path
 
     def _open(self, access: int):  # pragma: no cover - Windows path
-        return self._winreg.OpenKey(self._winreg.HKEY_CURRENT_USER, self.key_path, 0, access)
+        return self._winreg.OpenKey(self._winreg.HKEY_CURRENT_USER, self.key_path, 0, access)  # type: ignore[attr-defined]
 
     def read(self, name: str) -> str | None:  # pragma: no cover
         try:
-            with self._open(self._winreg.KEY_READ) as key:
-                value, _type = self._winreg.QueryValueEx(key, name)
+            with self._open(self._winreg.KEY_READ) as key:  # type: ignore[attr-defined]
+                value, _type = self._winreg.QueryValueEx(key, name)  # type: ignore[attr-defined]
                 return str(value)
         except OSError:
             return None
 
     def write(self, name: str, value: str) -> None:  # pragma: no cover
-        with self._winreg.CreateKey(self._winreg.HKEY_CURRENT_USER, self.key_path) as key:
-            self._winreg.SetValueEx(key, name, 0, self._winreg.REG_SZ, value)
+        with self._winreg.CreateKey(self._winreg.HKEY_CURRENT_USER, self.key_path) as key:  # type: ignore[attr-defined]
+            self._winreg.SetValueEx(key, name, 0, self._winreg.REG_SZ, value)  # type: ignore[attr-defined]
 
     def delete(self, name: str) -> None:  # pragma: no cover
         try:
-            with self._open(self._winreg.KEY_SET_VALUE) as key:
-                self._winreg.DeleteValue(key, name)
+            with self._open(self._winreg.KEY_SET_VALUE) as key:  # type: ignore[attr-defined]
+                self._winreg.DeleteValue(key, name)  # type: ignore[attr-defined]
         except OSError:
             pass
 

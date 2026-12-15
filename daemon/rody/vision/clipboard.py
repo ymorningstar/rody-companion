@@ -27,8 +27,8 @@ class WindowsClipboardBackend:
     def read_text(self) -> str | None:  # pragma: no cover - Windows API path
         if ctypes.sizeof(ctypes.c_void_p) != 8:
             raise EngineUnavailable("clipboard reader requires 64-bit Windows")
-        user32 = ctypes.WinDLL("user32", use_last_error=True)
-        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        user32 = ctypes.WinDLL("user32", use_last_error=True)  # type: ignore[attr-defined]
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)  # type: ignore[attr-defined]
         user32.OpenClipboard.argtypes = [ctypes.c_void_p]
         user32.OpenClipboard.restype = ctypes.c_bool
         user32.GetClipboardData.argtypes = [ctypes.c_uint]

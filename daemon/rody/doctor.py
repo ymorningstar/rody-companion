@@ -100,7 +100,7 @@ class Doctor:
         if os.name != "nt":
             return Check("dpi", "ok", "non-Windows: DPI transforms skipped")
         try:  # pragma: no cover - Windows path
-            user32 = ctypes.WinDLL("user32")
+            user32 = ctypes.WinDLL("user32")  # type: ignore[attr-defined]
             dpi = user32.GetDpiForSystem()
             scale = round(dpi / 96 * 100)
             return Check("dpi", "ok", f"system DPI {dpi} ({scale}%)")

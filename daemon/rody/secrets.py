@@ -57,7 +57,7 @@ def _read_windows_credential() -> bytes | None:
                 ("UserName", wintypes.LPWSTR),
             ]
 
-        advapi = ctypes.WinDLL("advapi32", use_last_error=True)
+        advapi = ctypes.WinDLL("advapi32", use_last_error=True)  # type: ignore[attr-defined]
         advapi.CredReadW.argtypes = [
             wintypes.LPCWSTR,
             wintypes.DWORD,
@@ -105,7 +105,7 @@ def _write_windows_credential(secret: bytes) -> bool:
                 ("UserName", wintypes.LPWSTR),
             ]
 
-        advapi = ctypes.WinDLL("advapi32", use_last_error=True)
+        advapi = ctypes.WinDLL("advapi32", use_last_error=True)  # type: ignore[attr-defined]
         advapi.CredWriteW.argtypes = [ctypes.POINTER(CredentialW), wintypes.DWORD]
         advapi.CredWriteW.restype = wintypes.BOOL
 
