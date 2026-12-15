@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { CouncilBubbles, HudCards, Orb, PowerMenu, Spotlight, StepStrip, Whiteboard } from "./components";
 import { QuickCommand } from "./QuickCommand";
 import { t, type Lang } from "./i18n";
+import { openCommandCenter } from "./windows";
 import type { Action } from "./state";
 import type { CardAction, HudCard, RodyState } from "./types";
 
@@ -102,6 +103,10 @@ export function OverlayView({
           onWake={() => send("power.wake", { by: "tray" }).catch(report)}
           onListening={(mode) => send("listening.set", { mode }).catch(report)}
           onSnooze={(minutes) => send("listening.snooze", { minutes }).catch(report)}
+          onOpenCenter={() => {
+            setMenu(false);
+            openCommandCenter("overlay");
+          }}
         />
         <button type="button" className="board-button" aria-label={t(lang, "board.label")} onClick={() => setDrawing((value) => !value)}>
           ✎

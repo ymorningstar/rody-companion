@@ -36,7 +36,7 @@ fn bus_credentials(state: tauri::State<'_, RuntimeState>) -> serde_json::Value {
 
 #[tauri::command]
 async fn bootstrap_runtime(app: tauri::AppHandle) -> Result<serde_json::Value, String> {
-    use std::process::Command;
+    use std::process::{Command, Stdio};
     let local = std::env::var("LOCALAPPDATA").map_err(|_| "LOCALAPPDATA is missing")?;
     let base = std::path::PathBuf::from(local).join("Rody");
     let venv = base.join("venv");
@@ -45,48 +45,73 @@ async fn bootstrap_runtime(app: tauri::AppHandle) -> Result<serde_json::Value, S
     let emit = |stage: &str, percent: u32| {
         let _ = app.emit("rody://bootstrap", serde_json::json!({ "stage": stage, "percent": percent }));
     };
+    let app_bg = app.clone();
     emit("Preparing components", 5);
     tauri::async_runtime::spawn_blocking(move || -> Result<serde_json::Value, String> {
+        #[cfg(windows)]
+        use std::os::windows::process::CommandExt;
+        #[cfg(windows)]
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+        let configure_cmd = |cmd: &mut Command| {
+            #[cfg(windows)]
+            cmd.creation_flags(CREATE_NO_WINDOW);
+        };
+
         let venv_python = venv.join("Scripts").join("python.exe");
+        let mut probe = Command::new("python");
+        probe.arg("--version").stdout(Stdio::null()).stderr(Stdio::null());
+        configure_cmd(&mut probe);
         let python = if venv_python.is_file() {
             venv_python.clone()
-        } else {
+        } else if probe.status().map(|s| s.success()).unwrap_or(false) {
             std::path::PathBuf::from("python")
+        } else {
+            std::path::PathBuf::from("py")
         };
         if !venv_python.is_file() {
-            let status = Command::new(&python)
-                .args(["-m", "venv"])
-                .arg(&venv)
+            let _ = app_bg.emit("rody://bootstrap", serde_json::json!({ "stage": "Creating Python environment…", "percent": 18 }));
+            let mut cmd = Command::new(&python);
+            if python.file_name().and_then(|n| n.to_str()) == Some("py") {
+                cmd.arg("-3");
+            }
+            cmd.args(["-m", "venv"]).arg(&venv);
+            configure_cmd(&mut cmd);
+            let status = cmd
                 .status()
-                .map_err(|e| format!("could not create the local environment: {e}"))?;
+                .map_err(|e| format!("could not create the local environment (is Python 3.12+ installed?): {e}"))?;
             if !status.success() {
                 return Err("creating the local environment failed".into());
             }
         }
         if daemon.join("rody").is_dir() {
-            let status = Command::new(&venv_python)
-                .args(["-m", "pip", "install", "-q", "--upgrade", "pip"])
+            let _ = app_bg.emit("rody://bootstrap", serde_json::json!({ "stage": "Updating installer tools…", "percent": 40 }));
+            let mut pip_up = Command::new(&venv_python);
+            pip_up.args(["-m", "pip", "install", "-q", "--upgrade", "pip"]);
+            configure_cmd(&mut pip_up);
+            let status = pip_up
                 .status()
                 .map_err(|e| format!("could not prepare pip: {e}"))?;
             if !status.success() {
                 return Err("preparing pip failed".into());
             }
+            let _ = app_bg.emit("rody://bootstrap", serde_json::json!({ "stage": "Installing voice & vision engine (1–2 min first time)…", "percent": 70 }));
             // Voice and vision extras by default; optional extras can be added
             // later from `rody doctor` without opening a terminal. An editable
             // install is preferred, but Program Files is read-only for the
             // user, so fall back to a normal copy into the venv.
-            let editable = Command::new(&venv_python)
-                .args(["-m", "pip", "install", "-q", "-e", ".[voice,vision]"])
-                .current_dir(&daemon)
+            let mut edit_cmd = Command::new(&venv_python);
+            edit_cmd.args(["-m", "pip", "install", "-q", "-e", ".[voice,vision]"]).current_dir(&daemon);
+            configure_cmd(&mut edit_cmd);
+            let editable = edit_cmd
                 .status()
                 .map_err(|e| format!("could not install the local engine: {e}"))?;
-            let installed = editable.success()
-                || Command::new(&venv_python)
-                    .args(["-m", "pip", "install", "-q", ".[voice,vision]"])
-                    .current_dir(&daemon)
-                    .status()
-                    .map(|status| status.success())
-                    .unwrap_or(false);
+            let installed = editable.success() || {
+                let mut copy_cmd = Command::new(&venv_python);
+                copy_cmd.args(["-m", "pip", "install", "-q", ".[voice,vision]"]).current_dir(&daemon);
+                configure_cmd(&mut copy_cmd);
+                copy_cmd.status().map(|status| status.success()).unwrap_or(false)
+            };
             if !installed {
                 return Err("installing the local engine failed".into());
             }
@@ -258,7 +283,8 @@ fn main() {
             platform::configure_process();
             let resource_dir = app.path().resource_dir().ok();
             let supervisor = supervisor::DaemonSupervisor::new(port, resource_dir);
-            if supervisor.is_ready() {
+            let first_run = !supervisor.is_ready();
+            if !first_run {
                 let _ = supervisor.spawn();
             }
             app.manage(RuntimeState { supervisor });
@@ -273,10 +299,21 @@ fn main() {
             if let Some(window) = app.get_webview_window("overlay") {
                 let _ = platform::configure_overlay(&window);
             }
+            if first_run {
+                show_command_center(app.handle().clone());
+            }
             platform::install_presence_hooks(app.handle().clone());
             platform::spawn_hotkey_thread(app.handle().clone());
             build_tray(app, &startup_language())?;
             Ok(())
+        })
+        .on_window_event(|window, event| {
+            if window.label() == "command" {
+                if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                    let _ = window.hide();
+                    api.prevent_close();
+                }
+            }
         });
     let app = builder
         .build(tauri::generate_context!())
@@ -329,6 +366,10 @@ fn build_tray(app: &tauri::App, lang: &str) -> tauri::Result<()> {
             "quit" => {
                 app.state::<RuntimeState>().supervisor.stop();
                 app.exit(0);
+            }
+            "open" | "settings" => {
+                show_command_center(app.clone());
+                let _ = app.emit("rody://tray", serde_json::json!({ "action": event.id.as_ref() }));
             }
             other => {
                 let _ = app.emit("rody://tray", serde_json::json!({ "action": other }));

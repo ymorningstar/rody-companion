@@ -22,7 +22,7 @@ Rody is two cooperating processes on one machine:
 - **Engine A — the shell.** A transparent, no-activate, per-pixel click-through Tauri v2 window with a living orb, sprouting cards, a UIA spotlight and a two-way chalkboard. Rust owns everything Windows treats as latency: tagged `SendInput`, capture, hotkeys and the human-presence hooks.
 - **Engine B — the daemon.** Python owns speech, vision gating, memory, schedules, providers, the sandbox, MCP, the agent loop and the long-horizon orchestrator.
 
-They meet over an authenticated localhost WebSocket. Only the orb and open cards accept clicks. When a physical hand touches the mouse or keyboard during automation, Rody freezes in under 15 ms and asks what you want — it never fights you for the wheel.
+They meet over an authenticated localhost WebSocket. Only the orb and open cards accept clicks. Mission Control is a separate, solid, centered `command` window: the overlay never navigates itself into it, tray **Open Rody / Settings**, the orb menu and handoff cards all call `show_command_center`. Closing Mission Control hides it to the tray, and the first launch opens it automatically so setup is never hidden behind the transparent window. When a physical hand touches the mouse or keyboard during automation, Rody freezes in under 15 ms and asks what you want — it never fights you for the wheel.
 
 ```mermaid
 flowchart LR
@@ -252,7 +252,7 @@ Captured on Windows 11 (RTX 4050 Laptop, 16 GB RAM) while building this reposito
 |---|---|
 | Python daemon | **193 tests** — vault tampering, redaction, routing/breaker/budget, i18n defaults and Arabic switching, observer fingerprints, handoff FSM, egress guard, audio mime/decode, personas, settings, store SQL safety, memory/forget/incognito, cron, MCP stdio, sandbox streaming, council, orchestrator, remote fail-closed + HMAC, live WebSocket auth and abort concurrency |
 | Rust engine | **91 tests** — orb FSM, hit geometry, DPI/absolute transforms, negative/degenerate inputs, hotkeys, presence detector, surrogate-safe typing, dHash/ring gates, 21-message protocol |
-| React HUD | **23 vitest cases** plus `tsc --noEmit` and `vite build` |
+| React HUD | **25 vitest cases** plus `tsc --noEmit` and `vite build` |
 | Static gates | `ruff` clean; `mypy` clean on **80 modules** |
 | Demo | `docs/demo.gif`, **2.3 MB**, 28 real Playwright frames |
 | Wire protocol | 21 message types, parsed by both Rust and Python from one shared corpus |

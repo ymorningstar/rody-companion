@@ -82,6 +82,32 @@ export function CommandCenter({
   }, [send]);
 
   useEffect(() => {
+    const tauri = (window as unknown as {
+      __TAURI__?: { event?: { listen: (name: string, handler: (event: { payload: Record<string, unknown> }) => void) => Promise<() => void> } };
+    }).__TAURI__;
+    if (!tauri?.event?.listen) return;
+    const unlisteners: Array<() => void> = [];
+    void tauri.event
+      .listen("rody://tray", (event) => {
+        if (String(event.payload?.["action"] ?? "") === "settings") {
+          setOnboarded(true);
+          setTab("settings");
+        }
+      })
+      .then((u) => unlisteners.push(u))
+      .catch(() => undefined);
+    void tauri.event
+      .listen("rody://bootstrap", (event) => {
+        const percent = Number(event.payload?.["percent"] ?? 0);
+        const stage = String(event.payload?.["stage"] ?? "");
+        if (stage) setBootstrap({ stage, percent });
+      })
+      .then((u) => unlisteners.push(u))
+      .catch(() => undefined);
+    return () => unlisteners.forEach((u) => u());
+  }, [setOnboarded]);
+
+  useEffect(() => {
     if (tab === "settings") void loadSchedules();
     if (tab === "workspace") {
       void send("workspace.status").then((payload) => setEgress(((payload as { egress?: Row[] }).egress ?? []) as Row[])).catch(report);
@@ -428,7 +454,7 @@ export function CommandCenter({
                 </select>
               </label>
               {Object.entries(config).filter(([key]) => !["ui_language", "speech_language", "language", "reply_output"].includes(key)).map(([key, value]) => (
-                <label key={key}>
+                <label key={key} htmlFor={`setting-${key}`}>
                   <span>{SETTING_LABELS[key] ?? key}</span>
                   {typeof value === "boolean" ? (
                     <input id={`setting-${key}`} type="checkbox" checked={value} aria-label={SETTING_LABELS[key] ?? key} onChange={(event) => updateSetting(key, event.target.checked)} />
@@ -530,6 +556,7 @@ export function CommandCenter({
       {!onboarded && (
         <Onboarding
           lang={lang}
+          config={config}
           doctor={doctor as { summary?: Record<string, number>; recommended_profile?: string } | null}
           testResult={testResult}
           bootstrap={bootstrap}
@@ -546,9 +573,10 @@ export function CommandCenter({
             setBootstrap({ stage: "Preparing components…", percent: 10 });
             void result.catch((error) => setBootstrap({ stage: String(error), percent: 100 }));
           }}
-          onDone={() => {
+          onDone={(reason) => {
             try { localStorage.setItem("rody.onboarded", "1"); } catch { /* private mode */ }
             setOnboarded(true);
+            if (reason === "skip") setTab("settings");
           }}
         />
       )}

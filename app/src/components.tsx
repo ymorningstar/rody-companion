@@ -166,6 +166,7 @@ export function PowerMenu({
   onWake,
   onListening,
   onSnooze,
+  onOpenCenter,
   lang = "en",
 }: {
   open: boolean;
@@ -175,6 +176,7 @@ export function PowerMenu({
   onWake: () => void;
   onListening: (mode: string) => void;
   onSnooze: (minutes: number) => void;
+  onOpenCenter?: () => void;
   lang?: Lang;
 }) {
   if (!open) return null;
@@ -183,6 +185,11 @@ export function PowerMenu({
       <div className="power-state">
         {t(lang, `power.${power}`)} · {t(lang, `listen.${listening}`)}
       </div>
+      {onOpenCenter && (
+        <button type="button" role="menuitem" onClick={onOpenCenter}>
+          {lang === "ar" ? "فتح مركز التحكم والإعدادات" : "Open Mission Control & Settings"}
+        </button>
+      )}
       <button type="button" role="menuitem" onClick={() => onListening("ambient")} disabled={power !== "active"}>
         {t(lang, "power.listenAll")}
       </button>
@@ -226,7 +233,9 @@ export function CouncilBubbles({ turns, active, lang = "en" }: { turns: CouncilT
 
 export function Onboarding({
   onDone,
+  onSkip,
   onSetting,
+  config,
   doctor,
   onDoctor,
   onTestRoute,
@@ -244,8 +253,10 @@ export function Onboarding({
   bootstrap,
   lang = "en",
 }: {
-  onDone: () => void;
+  onDone?: (reason?: "skip" | "finish") => void;
+  onSkip?: () => void;
   onSetting: (key: string, value: unknown) => void;
+  config?: Record<string, unknown>;
   doctor: { summary?: Record<string, number>; recommended_profile?: string } | null;
   onDoctor: () => void;
   onTestRoute: () => void;
@@ -256,9 +267,20 @@ export function Onboarding({
   bootstrap?: { stage: string; percent: number } | null;
   lang?: Lang;
 }) {
+  const readStored = (key: string): string | undefined => {
+    try {
+      return localStorage.getItem(key) ?? undefined;
+    } catch {
+      return undefined;
+    }
+  };
   const [step, setStep] = useState(0);
   const [provider, setProvider] = useState(providers[0]?.id ?? "pollinations");
   const [key, setKey] = useState("");
+  const uiLanguage = readStored("rody.ui_language") ?? config?.ui_language ?? lang;
+  const speechLanguage =
+    readStored("rody.speech_language") ?? config?.speech_language ?? "en";
+  const listeningMode = config?.listening_mode ?? "wake_word";
   const doctorSummary = doctor?.summary
     ? `${doctor.summary.ok ?? 0} checks ready · profile: ${
         doctor.recommended_profile === "high-vram"
@@ -273,15 +295,67 @@ export function Onboarding({
       title: t(lang, "onboarding.step1"),
       intro: t(lang, "onboarding.step1Intro"),
       body: (
-        <div className="wizard-grid">
-          <button type="button" onClick={() => onSetting("ui_language", "en")}>{t(lang, "onboarding.uiEnglish")}</button>
-          <button type="button" onClick={() => onSetting("ui_language", "ar")}>{t(lang, "onboarding.uiArabic")}</button>
-          <button type="button" onClick={() => onSetting("speech_language", "en")}>{t(lang, "onboarding.speechEnglish")}</button>
-          <button type="button" onClick={() => onSetting("speech_language", "ar-EG")}>{t(lang, "onboarding.speechArabic")}</button>
-          <button type="button" onClick={() => onSetting("speech_language", "auto")}>{t(lang, "onboarding.speechAuto")}</button>
-          <button type="button" onClick={() => onSetting("listening_mode", "wake_word")}>{t(lang, "onboarding.listenName")}</button>
-          <button type="button" onClick={() => onSetting("listening_mode", "ambient")}>{t(lang, "onboarding.listenAmbient")}</button>
-        </div>
+        <>
+          <p className="wizard-help">{t(lang, "onboarding.whatRody")}</p>
+          <div className="wizard-grid">
+            <button
+              type="button"
+              className={uiLanguage === "en" ? "primary" : ""}
+              aria-pressed={uiLanguage === "en"}
+              onClick={() => onSetting("ui_language", "en")}
+            >
+              {t(lang, "onboarding.uiEnglish")}
+            </button>
+            <button
+              type="button"
+              className={uiLanguage === "ar" ? "primary" : ""}
+              aria-pressed={uiLanguage === "ar"}
+              onClick={() => onSetting("ui_language", "ar")}
+            >
+              {t(lang, "onboarding.uiArabic")}
+            </button>
+            <button
+              type="button"
+              className={speechLanguage === "en" ? "primary" : ""}
+              aria-pressed={speechLanguage === "en"}
+              onClick={() => onSetting("speech_language", "en")}
+            >
+              {t(lang, "onboarding.speechEnglish")}
+            </button>
+            <button
+              type="button"
+              className={speechLanguage === "ar-EG" ? "primary" : ""}
+              aria-pressed={speechLanguage === "ar-EG"}
+              onClick={() => onSetting("speech_language", "ar-EG")}
+            >
+              {t(lang, "onboarding.speechArabic")}
+            </button>
+            <button
+              type="button"
+              className={speechLanguage === "auto" ? "primary" : ""}
+              aria-pressed={speechLanguage === "auto"}
+              onClick={() => onSetting("speech_language", "auto")}
+            >
+              {t(lang, "onboarding.speechAuto")}
+            </button>
+            <button
+              type="button"
+              className={listeningMode === "wake_word" ? "primary" : ""}
+              aria-pressed={listeningMode === "wake_word"}
+              onClick={() => onSetting("listening_mode", "wake_word")}
+            >
+              {t(lang, "onboarding.listenName")}
+            </button>
+            <button
+              type="button"
+              className={listeningMode === "ambient" ? "primary" : ""}
+              aria-pressed={listeningMode === "ambient"}
+              onClick={() => onSetting("listening_mode", "ambient")}
+            >
+              {t(lang, "onboarding.listenAmbient")}
+            </button>
+          </div>
+        </>
       ),
     },
     {
@@ -359,9 +433,25 @@ export function Onboarding({
         <footer>
           <button type="button" disabled={step === 0} onClick={() => setStep((s) => Math.max(0, s - 1))}>{t(lang, "onboarding.back")}</button>
           {step < steps.length - 1 ? (
-            <button type="button" className="primary" onClick={() => setStep((s) => s + 1)}>{t(lang, "onboarding.next")}</button>
+            <>
+              <button
+                type="button"
+                className="skip"
+                onClick={() => {
+                  onSkip?.();
+                  onDone?.("skip");
+                }}
+              >
+                {t(lang, "onboarding.skip")}
+              </button>
+              <button type="button" className="primary" onClick={() => setStep((s) => s + 1)}>
+                {t(lang, "onboarding.next")}
+              </button>
+            </>
           ) : (
-            <button type="button" className="primary" onClick={onDone}>{t(lang, "onboarding.start")}</button>
+            <button type="button" className="primary" onClick={() => onDone?.("finish")}>
+              {t(lang, "onboarding.start")}
+            </button>
           )}
         </footer>
       </div>

@@ -1,7 +1,7 @@
-import { render, screen } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
-import { reducer, initial, type Action } from "../App";
+import App, { reducer, initial, type Action } from "../App";
 import {
   CouncilBubbles,
   HudCards,
@@ -129,6 +129,7 @@ describe("PowerMenu", () => {
     const onWake = vi.fn();
     const onListening = vi.fn();
     const onSnooze = vi.fn();
+    const onOpenCenter = vi.fn();
     render(
       <PowerMenu
         open
@@ -138,6 +139,7 @@ describe("PowerMenu", () => {
         onWake={onWake}
         onListening={onListening}
         onSnooze={onSnooze}
+        onOpenCenter={onOpenCenter}
       />,
     );
     await userEvent.click(screen.getByRole("menuitem", { name: /Listen all the time/ }));
@@ -185,6 +187,60 @@ describe("Onboarding", () => {
     expect(screen.getByRole("heading", { name: /Style & privacy/ })).toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: "Let's begin" }));
     expect(onDone).toHaveBeenCalledOnce();
+  });
+});
+
+describe("Onboarding guidance", () => {
+  it("shows the active choices and can skip straight to Settings", async () => {
+    localStorage.clear();
+    const onDone = vi.fn();
+    const onSetting = vi.fn();
+    render(
+      <Onboarding
+        onDone={onDone}
+        onSetting={onSetting}
+        config={{ ui_language: "en", speech_language: "en", listening_mode: "wake_word" }}
+        doctor={null}
+        onDoctor={() => {}}
+        onTestRoute={() => {}}
+        testResult=""
+      />,
+    );
+    const english = screen.getByRole("button", { name: "Interface: English" });
+    expect(english).toHaveClass("primary");
+    expect(english).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByRole("button", { name: "Interface: Arabic" })).toHaveAttribute("aria-pressed", "false");
+    expect(screen.getByText(/floating desktop companion/)).toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole("button", { name: "Skip setup" }));
+    expect(onDone).toHaveBeenCalledWith("skip");
+  });
+});
+
+describe("window routing", () => {
+  it("opens the real command window from the overlay without navigating it", async () => {
+    const invoke = vi.fn(async () => undefined);
+    const listeners: Record<string, (event: { payload: Record<string, unknown> }) => void> = {};
+    (window as unknown as { __TAURI__?: unknown }).__TAURI__ = {
+      core: { invoke },
+      event: {
+        listen: vi.fn(async (name: string, handler: (event: { payload: Record<string, unknown> }) => void) => {
+          listeners[name] = handler;
+          return () => undefined;
+        }),
+      },
+    };
+    localStorage.clear();
+    const socketFactory = () => ({ send: () => undefined, close: () => undefined, onopen: null, onclose: null, onmessage: null });
+    render(<App socketFactory={socketFactory} />);
+    expect(document.documentElement.dataset.window).toBe("overlay");
+    await waitFor(() => expect(listeners["rody://tray"]).toBeTruthy());
+    await act(async () => {
+      listeners["rody://tray"]({ payload: { action: "open" } });
+    });
+    expect(invoke).toHaveBeenCalledWith("show_command_center");
+    expect(window.location.search).toBe("");
+    delete (window as unknown as { __TAURI__?: unknown }).__TAURI__;
   });
 });
 
