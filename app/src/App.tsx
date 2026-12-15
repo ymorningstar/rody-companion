@@ -1,0 +1,593 @@
+import { useCallback, useEffect, useReducer, useRef, useState } from "react";
+import { RodyBus, shellBusConfig, type SocketFactory } from "./bus";
+import {
+  CouncilBubbles,
+  HudCards,
+  Onboarding,
+  Orb,
+  PersonaStudio,
+  PowerMenu,
+  Spotlight,
+  StepStrip,
+} from "./components";
+import type {
+  CardAction,
+  Envelope,
+  HudCard,
+  LogItem,
+  Persona,
+  RodyState,
+  ScriptRow,
+  StepEvent,
+} from "./types";
+
+export const initial: RodyState = {
+  connected: false,
+  orb: "dormant",
+  power: "active",
+  listening: "wake_word",
+  transcript: "",
+  steps: [],
+  marks: [],
+  cards: [],
+  council: [],
+  councilActive: false,
+  scripts: [],
+  log: [],
+  personas: [],
+  providerCount: 64,
+  memoryCount: 0,
+};
+
+const MAX_CARDS = 4;
+const MAX_LOG = 200;
+
+function pushCard(cards: HudCard[], card: HudCard): HudCard[] {
+  return [...cards.filter((existing) => existing.id !== card.id), card].slice(-MAX_CARDS);
+}
+
+function log(log: LogItem[], kind: string, text: string, ts = Date.now()): LogItem[] {
+  return [...log, { ts, kind, text }].slice(-MAX_LOG);
+}
+
+export type Action =
+  | { type: "status"; connected: boolean }
+  | { type: "snapshot"; payload: Record<string, unknown> }
+  | { type: "event"; msg: Envelope }
+  | { type: "dismiss"; id: string }
+  | { type: "local"; text: string };
+
+export function reducer(state: RodyState, action: Action): RodyState {
+  switch (action.type) {
+    case "status":
+      return { ...state, connected: action.connected };
+    case "snapshot": {
+      const personas = (action.payload["personas"] as string[] | undefined) ?? [];
+      const gateway = action.payload["gateway"] as { providers_total?: number } | undefined;
+      const listening = action.payload["listening"] as { mode?: string } | undefined;
+      const power = action.payload["power"] as { state?: string } | undefined;
+      return {
+        ...state,
+        personas: personas.map((id) => ({ id, name: id })),
+        providerCount: gateway?.providers_total ?? state.providerCount,
+        memoryCount: Number(action.payload["memory_count"] ?? state.memoryCount),
+        listening: listening?.mode ?? state.listening,
+        power: (power?.state as RodyState["power"]) ?? state.power,
+      };
+    }
+    case "dismiss":
+      return { ...state, cards: state.cards.filter((card) => card.id !== action.id) };
+    case "local":
+      return { ...state, log: log(state.log, "local", action.text) };
+    case "event":
+      return applyEvent(state, action.msg);
+    default:
+      return state;
+  }
+}
+
+function applyEvent(state: RodyState, msg: Envelope): RodyState {
+  const p = msg.payload;
+  switch (msg.type) {
+    case "event.orb":
+      return {
+        ...state,
+        orb: (p["state"] as RodyState["orb"]) ?? state.orb,
+        note: (p["note"] as string) ?? undefined,
+        log: log(state.log, "orb", String(p["state"]), msg.ts),
+      };
+    case "event.transcript": {
+      const text = String(p["text"] ?? "");
+      if (p["final"] || !text) {
+        return { ...state, transcript: text, log: log(state.log, "transcript", text, msg.ts) };
+      }
+      return { ...state, transcript: text };
+    }
+    case "event.speech": {
+      const phase = String(p["phase"] ?? "");
+      const text = String(p["text"] ?? "");
+      if (phase === "chunk" && text) {
+        const card: HudCard = {
+          id: `speech-${state.cards.length}-${msg.ts}`,
+          kind: "voice",
+          title: String(p["persona"] ?? "Rody"),
+          body: text,
+          persona: p["persona"] ? String(p["persona"]) : undefined,
+          actions: [{ id: "dismiss", label: "تمام", intent: "dismiss" }],
+        };
+        return {
+          ...state,
+          cards: pushCard(state.cards, card),
+          orb: "speaking",
+          log: log(state.log, "speech", text, msg.ts),
+        };
+      }
+      return { ...state, log: log(state.log, "speech", phase, msg.ts) };
+    }
+    case "event.step": {
+      const step = p as unknown as StepEvent;
+      const steps = state.steps.filter((existing) => !(existing.run_id === step.run_id && existing.index === step.index));
+      const merged = [...steps, step].sort((a, b) => a.index - b.index);
+      return {
+        ...state,
+        steps: merged,
+        orb: step.status === "running" ? "acting" : state.orb,
+        runState: step.status,
+        log: log(state.log, "step", `${step.index + 1}/${step.total} ${step.action} · ${step.risk}`, msg.ts),
+      };
+    }
+    case "event.spotlight":
+      return { ...state, marks: (p["marks"] as RodyState["marks"]) ?? [] };
+    case "event.proactive": {
+      const card: HudCard = {
+        id: String(p["nudge_id"] ?? `nudge-${msg.ts}`),
+        kind: "nudge",
+        title: String(p["title"] ?? "اقتراح"),
+        body: String(p["body"] ?? ""),
+        actions: [
+          { id: "dismiss", label: "مش دلوقتي", intent: "dismiss" },
+          { id: "tell", label: "قولّي", intent: "resume" },
+        ],
+      };
+      return { ...state, cards: pushCard(state.cards, card), orb: "nudge", log: log(state.log, "nudge", String(p["title"]), msg.ts) };
+    }
+    case "event.observation": {
+      const summary = String(p["summary"] ?? "");
+      const card: HudCard | null = p["error_signature"]
+        ? {
+            id: `obs-${msg.ts}`,
+            kind: "observation",
+            title: "ملاحظة على الشاشة",
+            body: summary,
+            actions: [{ id: "dismiss", label: "تمام", intent: "dismiss" }],
+          }
+        : null;
+      return {
+        ...state,
+        cards: card ? pushCard(state.cards, card) : state.cards,
+        log: log(state.log, "observer", summary, msg.ts),
+      };
+    }
+    case "event.yield": {
+      const card: HudCard = {
+        id: `yield-${msg.ts}`,
+        kind: "yield",
+        title: "لاحظت إنك حركت الماوس",
+        body: "في مشكلة ولا تحب تعدّل خطوة؟ وقفت كل حاجة ونا مستني قرارك.",
+        actions: [
+          { id: "resume", label: "كمّل", intent: "resume" },
+          { id: "steer", label: "عدّل الخطوة", intent: "steer" },
+          { id: "abort", label: "ألغي", intent: "abort" },
+        ],
+      };
+      return {
+        ...state,
+        cards: pushCard(state.cards, card),
+        orb: "listening",
+        runState: "paused_yield",
+        log: log(state.log, "yield", String(p["reason"]), msg.ts),
+      };
+    }
+    case "event.power": {
+      const power = String(p["state"] ?? "active") as RodyState["power"];
+      return {
+        ...state,
+        power,
+        orb: power === "active" ? state.orb : "dormant",
+        cards: power === "active" ? state.cards : [],
+        log: log(state.log, "power", power, msg.ts),
+      };
+    }
+    case "event.council": {
+      const phase = String(p["phase"]);
+      if (phase === "turn") {
+        const turn = {
+          persona: String(p["speaker"] ?? ""),
+          name: String(p["speaker"] ?? ""),
+          text: String(p["text"] ?? ""),
+          mood: "neutral",
+        };
+        return { ...state, councilActive: true, council: [...state.council, turn], log: log(state.log, "council", turn.text, msg.ts) };
+      }
+      return { ...state, councilActive: phase !== "end", log: log(state.log, "council", phase, msg.ts) };
+    }
+    case "event.script": {
+      const row: ScriptRow = {
+        run_id: String(p["run_id"] ?? ""),
+        name: String(p["name"] ?? ""),
+        lang: String(p["lang"] ?? ""),
+        status: String(p["status"] ?? ""),
+        exit_code: (p["exit_code"] as number | null) ?? null,
+        lines: (p["lines"] as string[]) ?? [],
+      };
+      const scripts = [...state.scripts.filter((s) => s.run_id !== row.run_id), row];
+      return { ...state, scripts, log: log(state.log, "script", `${row.name}: ${row.status}`, msg.ts) };
+    }
+    case "event.memory":
+      return { ...state, memoryCount: Math.max(0, state.memoryCount + (Number(p["count"]) || 0) * (String(p["op"]).includes("forgot") ? -1 : 1)), log: log(state.log, "memory", String(p["op"]), msg.ts) };
+    case "event.skill":
+      return { ...state, log: log(state.log, "skill", `${p["name"]}: ${p["status"]}`, msg.ts) };
+    case "error":
+      return {
+        ...state,
+        log: log(state.log, "error", String(p["message"]), msg.ts),
+        cards: pushCard(state.cards, {
+          id: `error-${msg.ts}`,
+          kind: "error",
+          title: "حصلت مشكلة",
+          body: String(p["message"]),
+          actions: [{ id: "dismiss", label: "تمام", intent: "dismiss" }],
+        }),
+      };
+    default:
+      return { ...state, log: log(state.log, msg.type, "", msg.ts) };
+  }
+}
+
+type Send = (method: string, params?: Record<string, unknown>) => Promise<unknown>;
+
+export default function App({ socketFactory }: { socketFactory?: SocketFactory }) {
+  const [state, dispatch] = useReducer(reducer, initial);
+  const [menu, setMenu] = useState(false);
+  const [steering, setSteering] = useState<string | null>(null);
+  const [doctor, setDoctor] = useState<Record<string, unknown> | null>(null);
+  const [config, setConfig] = useState<Record<string, unknown>>({});
+  const [personas, setPersonas] = useState<Persona[]>([]);
+  const [testResult, setTestResult] = useState("");
+  const busRef = useRef<RodyBus | null>(null);
+  const tabs = ["Mind Stream", "Plan", "Scripts", "History", "Personas", "Settings"] as const;
+  const [tab, setTab] = useState<(typeof tabs)[number]>("Mind Stream");
+  const [onboarded, setOnboarded] = useState(() => {
+    try {
+      return localStorage.getItem("rody.onboarded") === "1";
+    } catch {
+      return true;
+    }
+  });
+
+  const params = new URLSearchParams(typeof location !== "undefined" ? location.search : "");
+  const mode = params.get("window") === "command" ? "command" : "overlay";
+
+  const send: Send = useCallback(async (method, payload = {}) => {
+    if (!busRef.current) throw new Error("daemon not connected");
+    return busRef.current.request(method, payload);
+  }, []);
+
+  useEffect(() => {
+    const cfg = shellBusConfig();
+    const bus = new RodyBus({
+      url: cfg.url,
+      token: cfg.token,
+      factory: socketFactory,
+      onMessage: (msg) => dispatch({ type: "event", msg }),
+      onStatus: (connected) => dispatch({ type: "status", connected }),
+    });
+    busRef.current = bus;
+    void bus.ready.then((ok) => {
+      if (!ok) return;
+      void bus.request("status").then((payload) => dispatch({ type: "snapshot", payload: payload as Record<string, unknown> }));
+      void bus.request("personas.list").then((payload) => {
+        const list = (payload as { personas?: Persona[] }).personas;
+        if (list) setPersonas(list);
+      });
+      void bus.request("config.get").then((payload) => {
+        const cfgValue = (payload as { config?: Record<string, unknown> }).config;
+        if (cfgValue) setConfig(cfgValue);
+      });
+    });
+    return () => bus.close();
+  }, [socketFactory]);
+
+  const act = useCallback(
+    async (action: CardAction, card: HudCard) => {
+      switch (action.intent) {
+        case "dismiss":
+          dispatch({ type: "dismiss", id: card.id });
+          return;
+        case "abort":
+          await send("agent.abort", { reason: "user abort" }).catch(report);
+          dispatch({ type: "dismiss", id: card.id });
+          return;
+        case "resume":
+          await send(state.runState === "paused_yield" ? "agent.resume" : "agent.resume").catch(report);
+          dispatch({ type: "dismiss", id: card.id });
+          return;
+        case "confirm":
+          await send("agent.confirm").catch(report);
+          dispatch({ type: "dismiss", id: card.id });
+          return;
+        case "reject":
+          await send("agent.abort", { reason: "rejected rehearsal" }).catch(report);
+          dispatch({ type: "dismiss", id: card.id });
+          return;
+        case "steer":
+          setSteering(card.id);
+          return;
+        case "open_command_center":
+          window.location.search = "?window=command";
+          return;
+      }
+    },
+    [send, state.runState],
+  );
+
+  const report = (error: unknown) => dispatch({ type: "local", text: String(error) });
+
+  if (mode === "overlay") {
+    return (
+      <div className={`overlay power-${state.power} ${state.connected ? "" : "disconnected"}`} data-testid="overlay">
+        <Spotlight marks={state.marks} ghost={state.orb === "acting"} />
+        <div className="orb-dock">
+          <PowerMenu
+            open={menu}
+            power={state.power}
+            listening={state.listening}
+            onSetPower={(power) => send("power.set", { state: power, by: "orb" }).catch(report)}
+            onWake={() => send("power.wake", { by: "tray" }).catch(report)}
+            onListening={(modeValue) => send("listening.set", { mode: modeValue }).catch(report)}
+            onSnooze={(minutes) => send("listening.snooze", { minutes }).catch(report)}
+          />
+          <Orb
+            state={state.orb}
+            size={Number(config["orb_size"] ?? 60)}
+            power={state.power}
+            note={state.note}
+            onClick={() => setMenu((open) => !open)}
+          />
+        </div>
+        <HudCards cards={state.cards} onAction={act} />
+        <StepStrip
+          steps={state.steps}
+          runState={state.runState}
+          onPause={() => send("agent.steer", { text: "اتفضل، استنيت" }).catch(report)}
+          onSteer={() => setSteering("strip")}
+          onAbort={() => send("agent.abort", { reason: "user abort" }).catch(report)}
+        />
+        {steering && (
+          <form
+            className="steer-box"
+            onSubmit={async (event) => {
+              event.preventDefault();
+              const input = new FormData(event.currentTarget).get("steer");
+              if (typeof input === "string" && input.trim()) {
+                await send("agent.steer", { text: input }).catch(report);
+                dispatch({ type: "local", text: `steered: ${input}` });
+              }
+              setSteering(null);
+            }}
+          >
+            <input name="steer" placeholder="لا استنى اكتب في المربع التاني" autoFocus aria-label="Steer instruction" />
+            <button type="submit">عدّل</button>
+            <button type="button" onClick={() => setSteering(null)}>
+              إلغاء
+            </button>
+          </form>
+        )}
+        <CouncilBubbles turns={state.council} active={state.councilActive} />
+      </div>
+    );
+  }
+
+  return (
+    <div className="command-center" data-testid="command-center">
+      <header className="cc-header">
+        <div>
+          <h1>
+            RODY <span>· mission control</span>
+          </h1>
+          <p className={`conn ${state.connected ? "ok" : "off"}`}>{state.connected ? "متصل بالدمون" : "الدمون مش شغال — شغّل `rody serve`"}</p>
+        </div>
+        <div className="chips">
+          <span className="chip">orb: {state.orb}</span>
+          <span className="chip">power: {state.power}</span>
+          <span className="chip">mic: {state.listening}</span>
+          <span className="chip">{state.providerCount} providers</span>
+          <span className="chip">{state.memoryCount} memories</span>
+          <button type="button" onClick={() => send("power.set", { state: "hibernate", by: "orb" }).catch(report)}>
+            السبات
+          </button>
+          <button type="button" onClick={() => send("power.wake", { by: "tray" }).catch(report)}>
+            صحوة
+          </button>
+        </div>
+      </header>
+      <nav className="cc-tabs">
+        {tabs.map((name) => (
+          <button key={name} type="button" className={tab === name ? "active" : ""} onClick={() => setTab(name)}>
+            {name}
+          </button>
+        ))}
+      </nav>
+      <main className="cc-main">
+        {tab === "Mind Stream" && (
+          <section>
+            <h2>Live mind stream</h2>
+            <ul className="mind-stream">
+              {[...state.log].reverse().map((item, index) => (
+                <li key={`${item.ts}-${index}`} data-kind={item.kind}>
+                  <time>{new Date(item.ts).toLocaleTimeString()}</time>
+                  <strong>{item.kind}</strong>
+                  <span>{item.text}</span>
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
+        {tab === "Plan" && (
+          <section>
+            <h2>Plan &amp; steps</h2>
+            <StepStrip
+              steps={state.steps}
+              runState={state.runState}
+              onPause={() => send("agent.steer", { text: "pause" }).catch(report)}
+              onSteer={() => setSteering("cc")}
+              onAbort={() => send("agent.abort", { reason: "user abort" }).catch(report)}
+            />
+            <form
+              className="inline-form"
+              onSubmit={async (event) => {
+                event.preventDefault();
+                const goal = new FormData(event.currentTarget).get("goal");
+                if (typeof goal === "string" && goal.trim()) {
+                  await send("agent.start", { goal }).catch(report);
+                }
+              }}
+            >
+              <input name="goal" placeholder="قوللي عايز تعمل إيه…" aria-label="Goal" />
+              <button type="submit">ابدأ خطة</button>
+            </form>
+          </section>
+        )}
+        {tab === "Scripts" && (
+          <section>
+            <h2>Sandbox scripts</h2>
+            <form
+              className="inline-form column"
+              onSubmit={async (event) => {
+                event.preventDefault();
+                const data = new FormData(event.currentTarget);
+                await send("scripts.run", { code: data.get("code"), name: data.get("name"), lang: "python" }).catch(report);
+              }}
+            >
+              <input name="name" placeholder="script name" aria-label="Script name" defaultValue="nightly_report" />
+              <textarea name="code" rows={6} defaultValue={"print('hello from the sandbox')"} aria-label="Script code" />
+              <button type="submit">شغّل في الساندبوكس</button>
+            </form>
+            <ul className="scripts">
+              {state.scripts.map((script) => (
+                <li key={script.run_id}>
+                  <strong>{script.name}</strong> <span data-status={script.status}>{script.status}</span>
+                  <pre>{script.lines.join("\n")}</pre>
+                  {script.status === "running" && (
+                    <button type="button" onClick={() => send("scripts.kill", { run_id: script.run_id }).catch(report)}>
+                      Kill
+                    </button>
+                  )}
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
+        {tab === "History" && (
+          <section>
+            <h2>History ledger</h2>
+            <button type="button" onClick={() => send("history.list", { limit: 30 }).then((payload) => dispatch({ type: "local", text: JSON.stringify(payload).slice(0, 400) })).catch(report)}>
+              Refresh
+            </button>
+            <ul className="mind-stream">
+              {state.log
+                .filter((item) => ["task", "nudge", "script", "council", "power"].includes(item.kind))
+                .map((item, index) => (
+                  <li key={index}>
+                    <time>{new Date(item.ts).toLocaleString()}</time>
+                    <strong>{item.kind}</strong>
+                    <span>{item.text}</span>
+                  </li>
+                ))}
+            </ul>
+          </section>
+        )}
+        {tab === "Personas" && (
+          <section>
+            <h2>The crew</h2>
+            <PersonaStudio
+              personas={personas.length ? personas : state.personas}
+              onAdd={(name, role) =>
+                send("personas.add", { name, role })
+                  .then(() => send("personas.list"))
+                  .then((payload) => setPersonas((payload as { personas: Persona[] }).personas))
+                  .catch(report)
+              }
+              onDelete={(id) =>
+                send("personas.delete", { id })
+                  .then(() => send("personas.list"))
+                  .then((payload) => setPersonas((payload as { personas: Persona[] }).personas))
+                  .catch(report)
+              }
+            />
+          </section>
+        )}
+        {tab === "Settings" && (
+          <section>
+            <h2>Settings</h2>
+            <div className="settings-grid">
+              {Object.entries(config).map(([key, value]) => (
+                <label key={key}>
+                  <span>{key}</span>
+                  {typeof value === "boolean" ? (
+                    <input
+                      type="checkbox"
+                      checked={value}
+                      onChange={(event) => {
+                        setConfig({ ...config, [key]: event.target.checked });
+                        send("config.update", { key, value: event.target.checked }).catch(report);
+                      }}
+                    />
+                  ) : (
+                    <input
+                      type={typeof value === "number" ? "number" : "text"}
+                      value={String(value)}
+                      onChange={(event) => setConfig({ ...config, [key]: event.target.value })}
+                      onBlur={(event) => send("config.update", { key, value: event.target.value }).catch(report)}
+                    />
+                  )}
+                </label>
+              ))}
+              <button type="button" onClick={() => send("doctor.run").then((payload) => setDoctor(payload as Record<string, unknown>)).catch(report)}>
+                Run doctor
+              </button>
+              <button type="button" onClick={() => send("config.get").then((payload) => setConfig((payload as { config: Record<string, unknown> }).config)).catch(report)}>
+                Reload config
+              </button>
+            </div>
+            {doctor && <pre className="doctor">{JSON.stringify(doctor, null, 2)}</pre>}
+          </section>
+        )}
+      </main>
+      {!onboarded && (
+        <Onboarding
+          doctor={doctor as { summary?: Record<string, number>; recommended_profile?: string } | null}
+          testResult={testResult}
+          onDoctor={() => send("doctor.run").then((payload) => setDoctor(payload as Record<string, unknown>)).catch(report)}
+          onTestRoute={() =>
+            send("chat.send", { text: "ping", role: "fast_voice", max_tokens: 16 })
+              .then((payload) => setTestResult(JSON.stringify(payload).slice(0, 300)))
+              .catch((error) => setTestResult(String(error)))
+          }
+          onSetting={(key, value) => {
+            setConfig({ ...config, [key]: value });
+            send("config.update", { key, value }).catch(report);
+          }}
+          onDone={() => {
+            try {
+              localStorage.setItem("rody.onboarded", "1");
+            } catch {
+              /* private mode */
+            }
+            setOnboarded(true);
+          }}
+        />
+      )}
+    </div>
+  );
+}
