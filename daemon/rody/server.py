@@ -13,7 +13,8 @@ from pathlib import Path
 from typing import Any
 
 from . import bus
-from .agent.planner import parse_plan
+from .agent.ghost import GhostRehearsal
+from .agent.planner import PlannedAction, parse_plan
 from .agent.state_machine import AgentFSM, StepRecord
 from .bus import BusAuth, Envelope
 from .config import Settings, ROLE_NAMES
@@ -35,7 +36,9 @@ from .reflex import ReflexRouter, confirmation_for
 from .sandbox import Sandbox
 from .settings_live import LiveConfig, update_setting
 from .skills_forge import load as load_skill
+from .proactive.engine import ProactiveEngine, Signal
 from .vision.blindfold import Blindfold
+from .vision.marks import Mark
 from .vision.observer import ScreenObserver
 
 CLOSE_MALFORMED = bus.CLOSE_MALFORMED
@@ -82,6 +85,14 @@ class RodySession:
         self.blindfold = Blindfold(list(settings.mask_patterns))
         self.reflex = ReflexRouter()
         self.co_evolve = CoEvolution(self.extractor)
+        self.proactive = ProactiveEngine(
+            enabled=settings.proactive,
+            dnd=settings.dnd,
+            cooldown_min=settings.nudge_cooldown_min,
+            cooldown_fn=self.co_evolve.nudge_cooldown_minutes,
+            power=self.power,
+            listening=self.listening,
+        )
         self.skills_dir = data / "skills"
         self.outbox: list[Envelope] = []
 
@@ -248,8 +259,78 @@ class RodySession:
         self.emit(bus.orb("dormant", "aborted"))
         return run.snapshot()
 
+    async def _m_agent_rehearse(self, params: dict[str, Any]) -> dict[str, Any]:
+        raw = str(params.get("plan", ""))
+        marks_param = params.get("marks")
+        if raw:
+            actions = parse_plan(raw, marks_param)
+        elif self.fsm.run and self.fsm.run.plan:
+            actions = [PlannedAction(step.action, dict(step.args), step.rationale, step.risk) for step in self.fsm.run.plan]
+        else:
+            raise RodyError("nothing to rehearse: call agent.plan first")
+        marks = []
+        for item in params.get("mark_details", []) or []:
+            rect = item.get("rect") or {}
+            marks.append(
+                Mark(
+                    id=int(item.get("id", 0)),
+                    rect=(float(rect.get("x", 0)), float(rect.get("y", 0)), float(rect.get("w", 0)), float(rect.get("h", 0))),
+                    label=str(item.get("label", "")),
+                    role=str(item.get("role", "")),
+                )
+            )
+        ghost = GhostRehearsal(
+            self.fsm,
+            self.emit,
+            trust_yellow=bool(params.get("trust_yellow", self.config.get("trust_yellow"))),
+            delay_s=float(params.get("delay_s", 0.5)),
+        )
+        outcome = await ghost.run(actions, marks)
+        self.emit(bus.orb("dormant", "rehearsal complete"))
+        return {
+            "run_id": outcome.run_id,
+            "steps_run": outcome.steps_run,
+            "skipped": outcome.skipped,
+            "aborted": outcome.aborted,
+            "notes": outcome.notes,
+        }
+
+    async def _m_voice_ptt(self, params: dict[str, Any]) -> dict[str, Any]:
+        if not self._power_allows("mic"):
+            raise RodyError("microphone is off (hibernate)")
+        down = bool(params.get("down", True))
+        self.emit(bus.orb("listening" if down else "thinking", "push-to-talk"))
+        return {"listening": down}
+
+    async def _m_proactive_evaluate(self, params: dict[str, Any]) -> dict[str, Any]:
+        allowed = {"focus_app", "focus_s", "idle_s", "error_signature", "error_age_s", "error_repeats", "call_active", "media_playing", "now_ms"}
+        signal = Signal(**{key: value for key, value in params.items() if key in allowed})
+        nudge = self.proactive.evaluate(signal)
+        if nudge is not None:
+            self.emit(bus.proactive(nudge.nudge_id, nudge.title, nudge.body, nudge.source, nudge.confidence))
+            return {"nudge": nudge.as_event()}
+        return {"nudge": None}
+
     async def _m_personas_list(self, _params: dict[str, Any]) -> dict[str, Any]:
         return {"personas": [p.as_dict() for p in self.registry.list()]}
+
+    async def _m_personas_add(self, params: dict[str, Any]) -> dict[str, Any]:
+        from .personas import new_persona
+
+        persona = new_persona(str(params.get("name", "")), role=str(params.get("role", "")), prompt=str(params.get("prompt", "")))
+        self.registry.add(persona)
+        return {"persona": persona.as_dict()}
+
+    async def _m_personas_delete(self, params: dict[str, Any]) -> dict[str, Any]:
+        return {"deleted": self.registry.delete(str(params.get("id", "")))}
+
+    async def _m_agent_confirm(self, _params: dict[str, Any]) -> dict[str, Any]:
+        run = self.fsm.confirm_ghost()
+        self.emit(bus.orb("acting", "ghost confirmed"))
+        return run.snapshot()
+
+    async def _m_history_list(self, params: dict[str, Any]) -> dict[str, Any]:
+        return {"rows": self.history.recent(limit=int(params.get("limit", 30)), kind=params.get("kind"))}
 
     async def _m_skills_list(self, _params: dict[str, Any]) -> dict[str, Any]:
         skills = []

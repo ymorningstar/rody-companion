@@ -207,3 +207,34 @@ def test_cli_power_and_skills(tmp_path, monkeypatch, capsys):
     assert imported["steps"] == 2
     assert main(["skills", "list"]) == 0
     assert json.loads(capsys.readouterr().out)
+
+
+async def test_session_rehearsal_and_proactive(tmp_path):
+    s = session(tmp_path)
+    await s.handle(bus.request("agent.start", {"goal": "book a table"}, id="1"))
+    plan = (
+        '{"steps":[{"action":"click","args":{"mark":1},"rationale":"افتح البحث"},'
+        '{"action":"type","args":{"text":"حجز طاولة"},"rationale":"اكتب الطلب"},'
+        '{"action":"click","args":{"mark":2},"rationale":"احذف الحساب"}]}'
+    )
+    marks = [
+        {"id": 1, "rect": {"x": 10, "y": 20, "w": 120, "h": 30}, "label": "Search", "role": "edit"},
+        {"id": 2, "rect": {"x": 10, "y": 60, "w": 80, "h": 30}, "label": "Delete account", "role": "button"},
+    ]
+    await s.handle(bus.request("agent.plan", {"plan": plan, "marks": [1, 2]}, id="2"))
+    reply = await s.handle(bus.request("agent.rehearse", {"mark_details": marks, "delay_s": 0}, id="3"))
+    payload = reply[0].payload["payload"]
+    assert payload["steps_run"] >= 1
+    kinds = [env.kind for env in reply]
+    assert "event.step" in kinds and "event.spotlight" in kinds
+    done = [env for env in reply if env.kind == "event.step" and env.payload["status"] == "done"]
+    assert done
+
+    nudge = await s.handle(
+        bus.request("proactive.evaluate", {"error_signature": "vite econnrefused", "error_age_s": 130, "now_ms": 9_999_999}, id="4")
+    )
+    assert any(env.kind == "event.proactive" for env in nudge)
+    assert nudge[0].payload["payload"]["nudge"]["source"] == "repeated_error"
+
+    ptt = await s.handle(bus.request("voice.ptt", {"down": True}, id="5"))
+    assert any(env.kind == "event.orb" and env.payload["state"] == "listening" for env in ptt)
