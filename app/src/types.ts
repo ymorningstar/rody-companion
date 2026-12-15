@@ -50,6 +50,7 @@ export interface Persona {
   gender?: string;
   role_specialty?: string;
   personality_prompt?: string;
+  dialect_style?: string;
   color?: string;
   humor_dial?: number;
   voice?: Record<string, Record<string, unknown>>;
@@ -78,12 +79,12 @@ export interface Annotation {
 export interface CardAction {
   id: string;
   label: string;
-  intent: "resume" | "steer" | "abort" | "dismiss" | "confirm" | "reject" | "open_command_center";
+  intent: "resume" | "steer" | "abort" | "dismiss" | "confirm" | "reject" | "open_command_center" | "hand_back";
 }
 
 export interface HudCard {
   id: string;
-  kind: "voice" | "nudge" | "yield" | "observation" | "ghost" | "error";
+  kind: "voice" | "nudge" | "yield" | "observation" | "ghost" | "error" | "handoff";
   title: string;
   body: string;
   persona?: string;

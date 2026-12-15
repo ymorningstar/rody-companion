@@ -1,14 +1,6 @@
 import { useState } from "react";
+import { t, type Lang } from "./i18n";
 import type { Annotation, CardAction, CouncilTurn, HudCard, Mark, OrbState, Persona, PowerState, StepEvent } from "./types";
-
-const STATE_LABEL: Record<OrbState, string> = {
-  dormant: "ساكن · dormant",
-  listening: "بيسمع · listening",
-  thinking: "بيفكر · thinking",
-  speaking: "بيتكلم · speaking",
-  acting: "بينفّذ · acting",
-  nudge: "عنده اقتراح · nudge",
-};
 
 export function Orb({
   state,
@@ -16,22 +8,25 @@ export function Orb({
   power,
   onClick,
   note,
+  lang = "en",
 }: {
   state: OrbState;
   size: number;
   power: PowerState;
   onClick?: () => void;
   note?: string;
+  lang?: Lang;
 }) {
   const sleeping = power !== "active";
+  const label = t(lang, `orb.${state}`);
   return (
     <button
       type="button"
       className={`orb orb-${sleeping ? "hibernate" : state}`}
       style={{ width: size, height: size }}
       onClick={onClick}
-      aria-label={STATE_LABEL[state]}
-      title={note ? `${STATE_LABEL[state]} — ${note}` : STATE_LABEL[state]}
+      aria-label={label}
+      title={note ? `${label} — ${note}` : label}
     >
       <span className="orb-core" />
       <span className="orb-ring ring-a" />
@@ -60,9 +55,11 @@ export function Orb({
 export function HudCards({
   cards,
   onAction,
+  lang = "en",
 }: {
   cards: HudCard[];
   onAction: (action: CardAction, card: HudCard) => void;
+  lang?: Lang;
 }) {
   if (cards.length === 0) return null;
   return (
@@ -70,7 +67,7 @@ export function HudCards({
       {cards.map((card) => (
         <article key={card.id} className={`hud-card card-${card.kind}`} data-risk={card.risk}>
           <header>
-            <span className="card-kind">{CARD_LABEL[card.kind] ?? "رودي"}</span>
+            <span className="card-kind">{t(lang, `card.${card.kind}`)}</span>
             <h3>{card.title}</h3>
           </header>
           <p>{card.body}</p>
@@ -93,27 +90,30 @@ export function StepStrip({
   onPause,
   onSteer,
   onAbort,
+  lang = "en",
 }: {
   steps: StepEvent[];
   runState?: string;
   onPause: () => void;
   onSteer: () => void;
   onAbort: () => void;
+  lang?: Lang;
 }) {
   if (steps.length === 0) return null;
   const current = steps.find((step) => step.status === "running") ?? steps[steps.length - 1];
   return (
     <div className="step-strip" role="group" aria-label="Computer-use steps">
       <div className="step-head">
-        <span className={`pill pill-${current.risk}`}>{RISK_LABEL[current.risk] ?? current.risk}</span>
+        <span className={`pill pill-${current.risk}`}>{t(lang, `risk.${current.risk}`)}</span>
         <span>
-          خطوة {current.index + 1}/{current.total} · {RUN_LABEL[runState ?? current.status] ?? "شغالة"}
+          {t(lang, "step.label", { index: current.index + 1, total: current.total })} ·{" "}
+          {t(lang, `run.${runState ?? current.status}`)}
         </span>
       </div>
       <p className="step-action">
         <code>{current.action}</code> {current.rationale}
       </p>
-      {current.mark !== undefined && <span className="step-mark">العنصر {current.mark}</span>}
+      {current.mark !== undefined && <span className="step-mark">{t(lang, "step.item", { mark: current.mark })}</span>}
       <div className="step-dots">
         {steps.map((step, index) => (
           <i key={`${step.run_id}-${index}`} data-status={step.status} />
@@ -121,13 +121,13 @@ export function StepStrip({
       </div>
       <div className="step-actions">
         <button type="button" onClick={onPause} aria-label="Pause automation">
-          Pause
+          {t(lang, "step.pause")}
         </button>
         <button type="button" onClick={onSteer} aria-label="Steer automation">
-          Steer
+          {t(lang, "step.steer")}
         </button>
         <button type="button" className="danger" onClick={onAbort} aria-label="Abort automation">
-          Abort
+          {t(lang, "step.abort")}
         </button>
       </div>
     </div>
@@ -158,12 +158,6 @@ export function Spotlight({ marks, ghost }: { marks: Mark[]; ghost?: boolean }) 
   );
 }
 
-const POWER_LABEL: Record<PowerState, string> = {
-  active: "شغّال",
-  hibernate: "وضع السبات",
-  full_pause: "إيقاف كامل",
-};
-
 export function PowerMenu({
   open,
   power,
@@ -172,6 +166,7 @@ export function PowerMenu({
   onWake,
   onListening,
   onSnooze,
+  lang = "en",
 }: {
   open: boolean;
   power: PowerState;
@@ -180,40 +175,43 @@ export function PowerMenu({
   onWake: () => void;
   onListening: (mode: string) => void;
   onSnooze: (minutes: number) => void;
+  lang?: Lang;
 }) {
   if (!open) return null;
   return (
     <div className="power-menu" role="menu" aria-label="Rody power menu">
       <div className="power-state">
-        {POWER_LABEL[power]} · {LISTEN_LABEL[listening] ?? "بالاسم بس"}
+        {t(lang, `power.${power}`)} · {t(lang, `listen.${listening}`)}
       </div>
       <button type="button" role="menuitem" onClick={() => onListening("ambient")} disabled={power !== "active"}>
-        اسمعني طول الوقت
+        {t(lang, "power.listenAll")}
       </button>
       <button type="button" role="menuitem" onClick={() => onListening("wake_word")} disabled={power !== "active"}>
-        بالاسم بس
+        {t(lang, "power.nameOnly")}
       </button>
       <button type="button" role="menuitem" onClick={() => onSnooze(30)} disabled={power !== "active"}>
-        اسكت ٣٠ دقيقة
+        {t(lang, "power.snooze")}
       </button>
       <button type="button" role="menuitem" onClick={() => onSetPower("hibernate")} disabled={power !== "active"}>
-        وضع السبات
+        {t(lang, "power.hibernate")}
       </button>
       <button type="button" role="menuitem" onClick={() => onSetPower("full_pause")} disabled={power === "full_pause"}>
-        إيقاف كامل
+        {t(lang, "power.fullPause")}
       </button>
       <button type="button" role="menuitem" onClick={onWake} disabled={power === "active"}>
-        صحوة (Ctrl+Alt+R)
+        {t(lang, "power.wake")}
       </button>
     </div>
   );
 }
 
-export function CouncilBubbles({ turns, active }: { turns: CouncilTurn[]; active: boolean }) {
+export function CouncilBubbles({ turns, active, lang = "en" }: { turns: CouncilTurn[]; active: boolean; lang?: Lang }) {
   if (turns.length === 0 && !active) return null;
   return (
     <section className="council" aria-label="Council debate">
-      <h3>مجلس رودي {active ? "· بيتكلموا" : "· خلص"}</h3>
+      <h3>
+        {t(lang, "council.title")} · {t(lang, active ? "council.live" : "council.done")}
+      </h3>
       <div className="council-bubbles">
         {turns.map((turn, index) => (
           <article key={`${turn.persona}-${index}`} className="bubble" data-persona={turn.persona}>
@@ -226,28 +224,6 @@ export function CouncilBubbles({ turns, active }: { turns: CouncilTurn[]; active
   );
 }
 
-const CARD_LABEL: Record<string, string> = {
-  voice: "رودي بيتكلم",
-  nudge: "اقتراح",
-  yield: "وقفت عشانك",
-  observation: "ملاحظة على الشاشة",
-  ghost: "معاينة قبل التنفيذ",
-  error: "مشكلة",
-};
-
-const RUN_LABEL: Record<string, string> = {
-  planning: "بيرتب الخطوات",
-  step: "بينفّذ",
-  paused_steer: "مستني تعديلك",
-  paused_yield: "وقفت عشانك",
-  ghost_review: "معاينة قبل التنفيذ",
-  done: "خلصت",
-  aborted: "اتلغت",
-};
-
-const RISK_LABEL: Record<string, string> = { green: "آمنة", yellow: "هتعدّل حاجة", red: "حساسة" };
-const LISTEN_LABEL: Record<string, string> = { ambient: "بيسمع كل الكلام", wake_word: "بالاسم بس", hibernate: "نايم" };
-
 export function Onboarding({
   onDone,
   onSetting,
@@ -256,16 +232,17 @@ export function Onboarding({
   onTestRoute,
   testResult,
   providers = [
-    { id: "pollinations", name: "مجاني فوري — من غير مفتاح" },
-    { id: "groq", name: "Groq — سريع جداً" },
+    { id: "pollinations", name: "Free instantly — no key" },
+    { id: "groq", name: "Groq — very fast" },
     { id: "openai_api", name: "OpenAI" },
     { id: "anthropic", name: "Anthropic" },
     { id: "gemini", name: "Google Gemini" },
-    { id: "ollama", name: "موديل محلي على جهازك" },
+    { id: "ollama", name: "Local model on this PC" },
   ],
   onConnect,
   onBootstrap,
   bootstrap,
+  lang = "en",
 }: {
   onDone: () => void;
   onSetting: (key: string, value: unknown) => void;
@@ -277,57 +254,63 @@ export function Onboarding({
   onConnect?: (provider: string, key: string) => void;
   onBootstrap?: () => void;
   bootstrap?: { stage: string; percent: number } | null;
+  lang?: Lang;
 }) {
   const [step, setStep] = useState(0);
   const [provider, setProvider] = useState(providers[0]?.id ?? "pollinations");
   const [key, setKey] = useState("");
   const doctorSummary = doctor?.summary
-    ? `كارت الشاشة والميكروفون اتفحصوا · ${doctor.summary.ok ?? 0} حاجة جاهزة · الوضع المقترح: ${
-        doctor.recommended_profile === "high-vram" ? "أداء عالي" : doctor.recommended_profile === "cpu-gaming-lite" ? "خفيف للألعاب" : "متوازن"
+    ? `${doctor.summary.ok ?? 0} checks ready · profile: ${
+        doctor.recommended_profile === "high-vram"
+          ? "high performance"
+          : doctor.recommended_profile === "cpu-gaming-lite"
+            ? "light for gaming"
+            : "balanced"
       }`
     : "";
   const steps = [
     {
-      title: "١ · اللغة والصوت",
-      intro: "اختار لغة رودي وشكل السماع. تقدر تغيّرها في أي وقت.",
+      title: t(lang, "onboarding.step1"),
+      intro: t(lang, "onboarding.step1Intro"),
       body: (
         <div className="wizard-grid">
-          <button type="button" onClick={() => onSetting("language", "ar-EG")}>عربي (مصر)</button>
-          <button type="button" onClick={() => onSetting("language", "en")}>English</button>
-          <button type="button" onClick={() => onSetting("tts_tier", "online")}>سماعات الجهاز الخارجية (عزل تداخل الصوت)</button>
-          <button type="button" onClick={() => onSetting("tts_tier", "streaming")}>سماعات اللابتوب (منع صدى صوتي)</button>
-          <button type="button" onClick={() => onSetting("listening_mode", "wake_word")}>يناديني بالاسم</button>
-          <button type="button" onClick={() => onSetting("listening_mode", "ambient")}>يسمعني طول الوقت وبادر</button>
+          <button type="button" onClick={() => onSetting("ui_language", "en")}>{t(lang, "onboarding.uiEnglish")}</button>
+          <button type="button" onClick={() => onSetting("ui_language", "ar")}>{t(lang, "onboarding.uiArabic")}</button>
+          <button type="button" onClick={() => onSetting("speech_language", "en")}>{t(lang, "onboarding.speechEnglish")}</button>
+          <button type="button" onClick={() => onSetting("speech_language", "ar-EG")}>{t(lang, "onboarding.speechArabic")}</button>
+          <button type="button" onClick={() => onSetting("speech_language", "auto")}>{t(lang, "onboarding.speechAuto")}</button>
+          <button type="button" onClick={() => onSetting("listening_mode", "wake_word")}>{t(lang, "onboarding.listenName")}</button>
+          <button type="button" onClick={() => onSetting("listening_mode", "ambient")}>{t(lang, "onboarding.listenAmbient")}</button>
         </div>
       ),
     },
     {
-      title: "٢ · العقل الذكي",
-      intro: "وصل عقل رودي: مجاناً فوراً، أو بمفتاحك، أو موديل محلي على جهازك.",
+      title: t(lang, "onboarding.step2"),
+      intro: t(lang, "onboarding.step2Intro"),
       body: (
         <div className="wizard-grid">
-          <select aria-label="مزوّد العقل الذكي" value={provider} onChange={(event) => setProvider(event.target.value)}>
+          <select aria-label={t(lang, "onboarding.provider")} value={provider} onChange={(event) => setProvider(event.target.value)}>
             {providers.map((item) => (
               <option key={item.id} value={item.id}>{item.name}</option>
             ))}
           </select>
-          <input aria-label="مفتاح التوصيل" placeholder="الصق المفتاح هنا (لو محتاج)" value={key} onChange={(event) => setKey(event.target.value)} />
+          <input aria-label={t(lang, "onboarding.key")} placeholder={t(lang, "onboarding.key")} value={key} onChange={(event) => setKey(event.target.value)} />
           <button type="button" onClick={() => onConnect?.(provider, key)} disabled={!onConnect || (!key && provider !== "pollinations" && provider !== "ollama")}>
-            احفظ المفتاح
+            {t(lang, "onboarding.saveKey")}
           </button>
-          <button type="button" onClick={onTestRoute}>اختبر الاتصال</button>
-          <span className={testResult ? "badge ok" : "badge"}>{testResult || "لسه ما اتجربش"}</span>
+          <button type="button" onClick={onTestRoute}>{t(lang, "onboarding.test")}</button>
+          <span className={testResult ? "badge ok" : "badge"}>{testResult || t(lang, "onboarding.notTested")}</span>
         </div>
       ),
     },
     {
-      title: "٣ · تجهيز الصوت والرؤية",
-      intro: "رودي بيشتغل محلياً. لو ناقص مكوّن، نجهزه بضغطة واحدة من غير ما تفتح أي شاشة سوداء.",
+      title: t(lang, "onboarding.step3"),
+      intro: t(lang, "onboarding.step3Intro"),
       body: (
         <div className="wizard-grid">
-          <button type="button" onClick={onDoctor}>فحص ذكي تلقائي لجهازك</button>
-          <p>{doctorSummary || "لسه ما اتفحصش — دوس الفحص."}</p>
-          <button type="button" onClick={onBootstrap} disabled={!onBootstrap}>تجهيز المكوّنات بضغطة واحدة</button>
+          <button type="button" onClick={onDoctor}>{t(lang, "onboarding.doctor")}</button>
+          <p>{doctorSummary || t(lang, "onboarding.notChecked")}</p>
+          <button type="button" onClick={onBootstrap} disabled={!onBootstrap}>{t(lang, "onboarding.bootstrap")}</button>
           {bootstrap && (
             <div className="progress">
               <div style={{ width: `${bootstrap.percent}%` }} />
@@ -338,29 +321,29 @@ export function Onboarding({
       ),
     },
     {
-      title: "٤ · الأسلوب والخصوصية",
-      intro: "إنت اللي بتحكم. كل خيار مشروح في سطر.",
+      title: t(lang, "onboarding.step4"),
+      intro: t(lang, "onboarding.step4Intro"),
       body: (
         <div className="wizard-toggles">
           <label>
             <input type="checkbox" defaultChecked onChange={(event) => onSetting("listening_mode", event.target.checked ? "ambient" : "wake_word")} />
-            <span>يسمعني طول الوقت ويبادر — وإلا يسمع بس لما أناديه</span>
+            <span>{t(lang, "onboarding.ambientToggle")}</span>
           </label>
           <label>
             <input type="checkbox" defaultChecked onChange={(event) => onSetting("blindfold_mode", event.target.checked ? "strict" : "relaxed")} />
-            <span>درع الخصوصية — يخفي الشاشة تلقائياً عند البنوك وكلمات السر</span>
+            <span>{t(lang, "onboarding.blindfoldToggle")}</span>
           </label>
           <label>
             <input type="checkbox" defaultChecked onChange={(event) => onSetting("ghost_mode", event.target.checked)} />
-            <span>معاينة خطواتي قبل التنفيذ — تشوف كل خطوة قبل ما تحصل</span>
+            <span>{t(lang, "onboarding.ghostToggle")}</span>
           </label>
           <label>
             <input type="checkbox" onChange={(event) => onSetting("night_shift", event.target.checked)} />
-            <span>مفاجآت الصبح — يجهزلك حاجة مفيدة وإنت نايم</span>
+            <span>{t(lang, "onboarding.nightToggle")}</span>
           </label>
           <label>
             <input type="checkbox" onChange={(event) => onSetting("autostart", event.target.checked)} />
-            <span>يفتح مع الويندوز — يبقى معاك أول ما تدخل</span>
+            <span>{t(lang, "onboarding.autostartToggle")}</span>
           </label>
         </div>
       ),
@@ -368,17 +351,17 @@ export function Onboarding({
   ];
   const current = steps[step];
   return (
-    <div className="wizard" role="dialog" aria-label="First-run setup">
+    <div className="wizard" role="dialog" aria-label={t(lang, "onboarding.step1")}>
       <div className="wizard-card">
         <h2>{current.title}</h2>
         <p className="wizard-intro">{current.intro}</p>
         {current.body}
         <footer>
-          <button type="button" disabled={step === 0} onClick={() => setStep((s) => Math.max(0, s - 1))}>رجوع</button>
+          <button type="button" disabled={step === 0} onClick={() => setStep((s) => Math.max(0, s - 1))}>{t(lang, "onboarding.back")}</button>
           {step < steps.length - 1 ? (
-            <button type="button" className="primary" onClick={() => setStep((s) => s + 1)}>التالي</button>
+            <button type="button" className="primary" onClick={() => setStep((s) => s + 1)}>{t(lang, "onboarding.next")}</button>
           ) : (
-            <button type="button" className="primary" onClick={onDone}>يلا نبدأ</button>
+            <button type="button" className="primary" onClick={onDone}>{t(lang, "onboarding.start")}</button>
           )}
         </footer>
       </div>
@@ -390,22 +373,64 @@ export function PersonaStudio({
   personas,
   onAdd,
   onDelete,
+  onUpdate,
+  lang = "en",
 }: {
   personas: Persona[];
   onAdd: (name: string, role: string) => void;
   onDelete: (id: string) => void;
+  onUpdate?: (id: string, fields: Record<string, unknown>) => void;
+  lang?: Lang;
 }) {
   const [name, setName] = useState("");
   const [role, setRole] = useState("");
   return (
     <div className="persona-studio">
       <div className="persona-list">
+        {personas.length === 0 && <p className="empty">{t(lang, "personas.empty")}</p>}
         {personas.map((persona) => (
-          <article key={persona.id} className="persona" style={{ borderColor: persona.color ?? "#38e1ff" }}>
-            <strong style={{ color: persona.color ?? "#38e1ff" }}>{persona.name}</strong>
-            <p>{persona.role_specialty || "عضو في الطاقم"}</p>
+          <article key={persona.id} className="persona" style={{ borderColor: persona.color ?? "var(--cyan)" }}>
+            <strong style={{ color: persona.color ?? "var(--cyan)" }}>{persona.name}</strong>
+            <p>{persona.role_specialty || (lang === "ar" ? "عضو في الطاقم" : "Crew member")}</p>
+            <div className="persona-controls">
+              <label>
+                <span>{t(lang, "personas.gender")}</span>
+                <select
+                  id={`persona-${persona.id}-gender`}
+                  aria-label={`${persona.name} ${t(lang, "personas.gender")}`}
+                  value={persona.gender ?? "neutral"}
+                  onChange={(event) => onUpdate?.(persona.id, { gender: event.target.value })}
+                >
+                  <option value="neutral">neutral</option>
+                  <option value="male">male</option>
+                  <option value="female">female</option>
+                </select>
+              </label>
+              <label>
+                <span>{t(lang, "personas.dialect")}</span>
+                <select
+                  id={`persona-${persona.id}-dialect`}
+                  aria-label={`${persona.name} ${t(lang, "personas.dialect")}`}
+                  value={(persona as Persona & { dialect_style?: string }).dialect_style ?? "Egyptian Arabic"}
+                  onChange={(event) => onUpdate?.(persona.id, { dialect_style: event.target.value })}
+                >
+                  <option value="Egyptian Arabic">Egyptian Arabic</option>
+                  <option value="Modern Standard Arabic">Modern Standard Arabic</option>
+                  <option value="English">English</option>
+                </select>
+              </label>
+              <label>
+                <span>{t(lang, "personas.voice")}</span>
+                <input
+                  id={`persona-${persona.id}-voice`}
+                  aria-label={`${persona.name} ${t(lang, "personas.voice")}`}
+                  defaultValue={String(persona.voice?.online?.voice ?? "")}
+                  onBlur={(event) => onUpdate?.(persona.id, { voice: { ...(persona.voice ?? {}), online: { ...(persona.voice?.online ?? {}), voice: event.target.value } } })}
+                />
+              </label>
+            </div>
             <button type="button" onClick={() => onDelete(persona.id)} disabled={["rody", "ahmed", "nour"].includes(persona.id)}>
-              حذف
+              {t(lang, "personas.delete")}
             </button>
           </article>
         ))}
@@ -420,14 +445,15 @@ export function PersonaStudio({
           setRole("");
         }}
       >
-        <input value={name} onChange={(e) => setName(e.target.value)} placeholder="اسم الشخصية" aria-label="Persona name" />
-        <input value={role} onChange={(e) => setRole(e.target.value)} placeholder="تخصصها" aria-label="Persona role" />
-        <button type="submit">ضيف للطاقم</button>
+        <label className="sr-only" htmlFor="persona-name">{t(lang, "personas.name")}</label>
+        <input id="persona-name" value={name} onChange={(event) => setName(event.target.value)} placeholder={t(lang, "personas.name")} aria-label={t(lang, "personas.name")} />
+        <label className="sr-only" htmlFor="persona-role">{t(lang, "personas.role")}</label>
+        <input id="persona-role" value={role} onChange={(event) => setRole(event.target.value)} placeholder={t(lang, "personas.role")} aria-label={t(lang, "personas.role")} />
+        <button type="submit">{t(lang, "personas.add")}</button>
       </form>
     </div>
   );
 }
-
 
 function arrowHead(from: { x: number; y: number }, to: { x: number; y: number }, size = 14): string {
   const angle = Math.atan2(to.y - from.y, to.x - from.x);
@@ -442,7 +468,7 @@ export function Whiteboard({ annotations }: { annotations: Annotation[] }) {
   return (
     <svg className="whiteboard" aria-label="Rody whiteboard">
       {annotations.map((item, index) => {
-        const color = item.color ?? "#38e1ff";
+        const color = item.color ?? "var(--cyan)";
         const style = { animationDuration: `${item.animate_draw_ms ?? 450}ms` } as const;
         const key = item.id ?? `${item.shape}-${index}`;
         if (item.shape === "arrow" && item.from && item.to) {

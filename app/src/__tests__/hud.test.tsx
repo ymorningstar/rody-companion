@@ -91,9 +91,9 @@ describe("StepStrip", () => {
         onAbort={onAbort}
       />,
     );
-    expect(screen.getByText(/خطوة 2\/3/)).toBeInTheDocument();
+    expect(screen.getByText(/Step 2\/3/)).toBeInTheDocument();
     expect(screen.getByText("type")).toBeInTheDocument();
-    expect(screen.getByText(/العنصر 4/)).toBeInTheDocument();
+    expect(screen.getByText(/Element 4/)).toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: /pause/i }));
     await userEvent.click(screen.getByRole("button", { name: /steer/i }));
     await userEvent.click(screen.getByRole("button", { name: /abort/i }));
@@ -140,10 +140,10 @@ describe("PowerMenu", () => {
         onSnooze={onSnooze}
       />,
     );
-    await userEvent.click(screen.getByRole("menuitem", { name: /اسمعني طول الوقت/ }));
-    await userEvent.click(screen.getByRole("menuitem", { name: /اسكت/ }));
-    await userEvent.click(screen.getByRole("menuitem", { name: /وضع السبات/ }));
-    await userEvent.click(screen.getByRole("menuitem", { name: /إيقاف كامل/ }));
+    await userEvent.click(screen.getByRole("menuitem", { name: /Listen all the time/ }));
+    await userEvent.click(screen.getByRole("menuitem", { name: /Quiet for 30/ }));
+    await userEvent.click(screen.getByRole("menuitem", { name: /Sleep mode/ }));
+    await userEvent.click(screen.getByRole("menuitem", { name: /Full pause/ }));
     expect(onListening).toHaveBeenCalledWith("ambient");
     expect(onSnooze).toHaveBeenCalledWith(30);
     expect(onSetPower).toHaveBeenNthCalledWith(1, "hibernate");
@@ -175,15 +175,15 @@ describe("Onboarding", () => {
     render(
       <Onboarding onDone={onDone} onSetting={onSetting} doctor={null} onDoctor={() => {}} onTestRoute={() => {}} testResult="" />,
     );
-    expect(screen.getByText(/اللغة والصوت/)).toBeInTheDocument();
-    await userEvent.click(screen.getByRole("button", { name: "عربي (مصر)" }));
-    expect(onSetting).toHaveBeenCalledWith("language", "ar-EG");
-    await userEvent.click(screen.getByRole("button", { name: "التالي" }));
-    expect(screen.getByText(/العقل الذكي/)).toBeInTheDocument();
-    await userEvent.click(screen.getByRole("button", { name: "التالي" }));
-    await userEvent.click(screen.getByRole("button", { name: "التالي" }));
-    expect(screen.getByRole("heading", { name: /الخصوصية/ })).toBeInTheDocument();
-    await userEvent.click(screen.getByRole("button", { name: "يلا نبدأ" }));
+    expect(screen.getByText(/Language & voice/)).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Interface: Arabic" }));
+    expect(onSetting).toHaveBeenCalledWith("ui_language", "ar");
+    await userEvent.click(screen.getByRole("button", { name: "Next" }));
+    expect(screen.getByText(/The brain/)).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Next" }));
+    await userEvent.click(screen.getByRole("button", { name: "Next" }));
+    expect(screen.getByRole("heading", { name: /Style & privacy/ })).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Let's begin" }));
     expect(onDone).toHaveBeenCalledOnce();
   });
 });
@@ -199,8 +199,8 @@ describe("PersonaStudio", () => {
       />,
     );
     await userEvent.type(screen.getByLabelText("Persona name"), "Salma");
-    await userEvent.type(screen.getByLabelText("Persona role"), "QA");
-    await userEvent.click(screen.getByRole("button", { name: /ضيف للطاقم/ }));
+    await userEvent.type(screen.getByLabelText("Specialty"), "QA");
+    await userEvent.click(screen.getByRole("button", { name: /Add to the crew/ }));
     expect(onAdd).toHaveBeenCalledWith("Salma", "QA");
   });
 });
