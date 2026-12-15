@@ -7,6 +7,8 @@
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod supervisor;
+
 use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU64, Ordering};
 use std::sync::Mutex;
 
@@ -14,9 +16,8 @@ use rody_engine::geometry::{HitRegions, Point, Rect};
 use serde::{Deserialize, Serialize};
 use tauri::{Emitter, Manager};
 
-#[derive(Default)]
-pub struct ShellState {
-    pub token: String,
+pub struct RuntimeState {
+    pub supervisor: supervisor::DaemonSupervisor,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -32,8 +33,59 @@ static YIELD_REQUESTED: AtomicBool = AtomicBool::new(false);
 static LAST_YIELD_MS: AtomicU64 = AtomicU64::new(0);
 
 #[tauri::command]
-fn bus_token(state: tauri::State<'_, ShellState>) -> String {
-    state.token.clone()
+fn bus_credentials(state: tauri::State<'_, RuntimeState>) -> serde_json::Value {
+    serde_json::json!({
+        "url": state.supervisor.url,
+        "token": state.supervisor.token,
+    })
+}
+
+#[tauri::command]
+async fn bootstrap_runtime(app: tauri::AppHandle) -> Result<serde_json::Value, String> {
+    use std::process::Command;
+    let local = std::env::var("LOCALAPPDATA").map_err(|_| "LOCALAPPDATA is missing")?;
+    let base = std::path::PathBuf::from(local).join("Rody");
+    let venv = base.join("venv");
+    let (_, daemon_dir) = app.state::<RuntimeState>().supervisor.paths();
+    let daemon = daemon_dir.clone();
+    let _ = app.emit("rody://bootstrap", serde_json::json!({ "stage": "preparing", "percent": 5 }));
+    tauri::async_runtime::spawn_blocking(move || -> Result<serde_json::Value, String> {
+        let python = if venv.join("Scripts").join("python.exe").is_file() {
+            venv.join("Scripts").join("python.exe")
+        } else {
+            std::path::PathBuf::from("python")
+        };
+        if !venv.join("Scripts").join("python.exe").is_file() {
+            let status = Command::new(&python)
+                .args(["-m", "venv"])
+                .arg(&venv)
+                .status()
+                .map_err(|e| format!("could not create the local environment: {e}"))?;
+            if !status.success() {
+                return Err("creating the local environment failed".into());
+            }
+        }
+        if daemon.join("rody").is_dir() {
+            let pip = venv.join("Scripts").join("python.exe");
+            let status = Command::new(&pip)
+                .args(["-m", "pip", "install", "-q", "-e"])
+                .arg(&daemon)
+                .status()
+                .map_err(|e| format!("could not install the local engine: {e}"))?;
+            if !status.success() {
+                return Err("installing the local engine failed".into());
+            }
+        }
+        Ok(serde_json::json!({ "ready": true, "venv": venv.to_string_lossy() }))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+fn quit_app(app: tauri::AppHandle, state: tauri::State<'_, RuntimeState>) {
+    state.supervisor.stop();
+    app.exit(0);
 }
 
 #[tauri::command]
@@ -103,11 +155,12 @@ fn hide_overlay(app: tauri::AppHandle) {
 }
 
 fn main() {
-    let token = std::env::var("RODY_BUS_TOKEN").unwrap_or_default();
-    tauri::Builder::default()
-        .manage(ShellState { token })
+    let port: u16 = std::env::var("RODY_WS_PORT").ok().and_then(|p| p.parse().ok()).unwrap_or(7431);
+    let builder = tauri::Builder::default()
         .invoke_handler(tauri::generate_handler![
-            bus_token,
+            bus_credentials,
+            bootstrap_runtime,
+            quit_app,
             set_hit_regions,
             take_yield,
             last_yield_ms,
@@ -117,7 +170,18 @@ fn main() {
             show_command_center,
             hide_overlay
         ])
-        .setup(|app| {
+        .setup(move |app| {
+            let supervisor = supervisor::DaemonSupervisor::new(port);
+            let _ = supervisor.spawn();
+            app.manage(RuntimeState { supervisor });
+            let handle = app.handle().clone();
+            std::thread::spawn(move || {
+                loop {
+                    std::thread::sleep(std::time::Duration::from_secs(4));
+                    let state = handle.state::<RuntimeState>();
+                    state.supervisor.ensure_running();
+                }
+            });
             #[cfg(windows)]
             {
                 if let Some(window) = app.get_webview_window("overlay") {
@@ -126,10 +190,46 @@ fn main() {
                 platform::install_presence_hooks(app.handle().clone());
                 platform::spawn_hotkey_thread(app.handle().clone());
             }
+            build_tray(app)?;
             Ok(())
-        })
-        .run(tauri::generate_context!())
-        .expect("error while running Rody");
+        });
+    let app = builder
+        .build(tauri::generate_context!())
+        .expect("error while building Rody");
+    app.run(|handle, event| {
+        if let tauri::RunEvent::Exit = event {
+            handle.state::<RuntimeState>().supervisor.stop();
+        }
+    });
+}
+
+fn build_tray(app: &tauri::App) -> tauri::Result<()> {
+    use tauri::menu::{Menu, MenuItem};
+    use tauri::tray::TrayIconBuilder;
+
+    let open = MenuItem::with_id(app, "open", "افتح رودي", true, None::<&str>)?;
+    let pause = MenuItem::with_id(app, "sleep", "وضع السبات", true, None::<&str>)?;
+    let settings = MenuItem::with_id(app, "settings", "الإعدادات", true, None::<&str>)?;
+    let quit = MenuItem::with_id(app, "quit", "قفل رودي", true, None::<&str>)?;
+    let menu = Menu::with_items(app, &[&open, &pause, &settings, &quit])?;
+    let mut builder = TrayIconBuilder::with_id("rody-tray")
+        .tooltip("Rody — رودي")
+        .menu(&menu)
+        .show_menu_on_left_click(true)
+        .on_menu_event(|app, event| match event.id.as_ref() {
+            "quit" => {
+                app.state::<RuntimeState>().supervisor.stop();
+                app.exit(0);
+            }
+            other => {
+                let _ = app.emit("rody://tray", serde_json::json!({ "action": other }));
+            }
+        });
+    if let Some(icon) = app.default_window_icon().cloned() {
+        builder = builder.icon(icon);
+    }
+    builder.build(app)?;
+    Ok(())
 }
 
 #[cfg(windows)]
