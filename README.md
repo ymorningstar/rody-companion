@@ -3,6 +3,7 @@
 **A spaceship-HUD companion for Windows that listens, sees, speaks Egyptian Arabic + English, and drives the desktop under your hand — at conversation latency, with a hard privacy floor.**
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-7ef2a8)](LICENSE)
+[![CI](https://github.com/ymorningstar/rody-companion/actions/workflows/ci.yml/badge.svg)](https://github.com/ymorningstar/rody-companion/actions/workflows/ci.yml)
 [![Local-First](https://img.shields.io/badge/Local--First-offline--capable-38e1ff)](#privacy-is-a-floor)
 [![Windows 11](https://img.shields.io/badge/Windows-11-38e1ff)](https://www.microsoft.com/windows)
 [![Rust 1.88+](https://img.shields.io/badge/Rust-1.88%2B-ffb45c)](engine/)
