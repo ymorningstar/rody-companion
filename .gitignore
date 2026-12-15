@@ -1,0 +1,52 @@
+# --- secrets & local state ---
+.env
+.env.*
+!.env.example
+*.key
+*.pem
+.vault.json
+rody.db
+*_twin.json
+
+# --- research clones (never published) ---
+.references/
+.scratch/
+
+# --- python ---
+.venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+htmlcov/
+uv.lock.bak
+
+# --- node / web ---
+node_modules/
+dist/
+dist-ssr/
+.vite/
+coverage/
+*.local
+
+# --- rust ---
+target/
+**/target/
+*.pdb
+
+# --- generated media frames (the gif itself IS tracked) ---
+docs/frames/
+docs/*.png
+!docs/cover.png
+
+# --- os / editors ---
+.DS_Store
+Thumbs.db
+desktop.ini
+.idea/
+.vscode/*
+!.vscode/extensions.json
+*.log
