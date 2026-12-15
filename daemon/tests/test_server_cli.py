@@ -114,7 +114,7 @@ async def test_bus_websocket_auth_and_roundtrip(tmp_path):
     port = server.sockets[0].getsockname()[1]
     uri = f"ws://127.0.0.1:{port}"
     try:
-        async with connect(uri) as ws:
+        async with connect(uri, proxy=None) as ws:
             await ws.send(bus.Envelope("hello", {"token": "secret-token", "protocol": 1}).encode())
             ack = Envelope.from_json(await ws.recv())
             assert ack.kind == "hello.ack" and ack.payload["ok"]
@@ -124,13 +124,13 @@ async def test_bus_websocket_auth_and_roundtrip(tmp_path):
             assert reply.payload["payload"]["version"] == "0.1.0"
 
         with pytest.raises(ConnectionClosed) as bad:
-            async with connect(uri) as ws:
+            async with connect(uri, proxy=None) as ws:
                 await ws.send(bus.Envelope("hello", {"token": "wrong", "protocol": 1}).encode())
                 await ws.recv()
         assert bad.value.code == 4401
 
         with pytest.raises(ConnectionClosed) as malformed:
-            async with connect(uri) as ws:
+            async with connect(uri, proxy=None) as ws:
                 await ws.send("not an envelope")
                 await ws.recv()
         assert malformed.value.code == 4400
@@ -307,7 +307,7 @@ async def test_abort_reaches_a_running_rehearsal_immediately(tmp_path):
     server = await bus_server.start()
     port = server.sockets[0].getsockname()[1]
     try:
-        async with connect(f"ws://127.0.0.1:{port}") as ws:
+        async with connect(f"ws://127.0.0.1:{port}", proxy=None) as ws:
             await ws.send(bus.Envelope("hello", {"token": "abort-token", "protocol": 1}).encode())
             await ws.recv()
             await ws.send(bus.request("agent.start", {"goal": "slow run"}, id="a").encode())
@@ -384,7 +384,7 @@ async def test_bus_server_ticks_schedules_in_background(tmp_path):
     server = await bus_server.start()
     port = server.sockets[0].getsockname()[1]
     try:
-        async with connect(f"ws://127.0.0.1:{port}") as ws:
+        async with connect(f"ws://127.0.0.1:{port}", proxy=None) as ws:
             await ws.send(bus.Envelope("hello", {"token": "tick-token", "protocol": 1}).encode())
             await ws.recv()
             # Add the due task after the socket is attached so the live sink

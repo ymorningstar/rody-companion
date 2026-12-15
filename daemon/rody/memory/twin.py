@@ -7,10 +7,14 @@ feed it; the user can edit any field by hand and Rody adopts it immediately.
 from __future__ import annotations
 
 import json
-import os
+import logging
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
+
+from ..storage import atomic_write_json, read_json
+
+log = logging.getLogger(__name__)
 
 LIST_KEYS = ("likes", "dislikes", "pet_peeves", "shared_milestones", "goals", "habits", "stack")
 SCALAR_KEYS = ("name", "locale", "humor_dial", "communication_style", "tone", "timezone")
@@ -55,24 +59,16 @@ class Twin:
 
     def load(self) -> Twin:
         assert self.path is not None
-        if Path(self.path).exists():
-            try:
-                raw = json.loads(Path(self.path).read_text(encoding="utf-8"))
-                if isinstance(raw, dict):
-                    self.data.update({k: v for k, v in raw.items() if k in DEFAULTS})
-            except (OSError, ValueError):
-                pass
+        raw = read_json(self.path, default=None)
+        if isinstance(raw, dict):
+            self.data.update({k: v for k, v in raw.items() if k in DEFAULTS})
         _validate(self.data)
         return self
 
     def save(self) -> None:
         if not self.path:
             return
-        path = Path(self.path)
-        path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = path.with_suffix(path.suffix + ".tmp")
-        tmp.write_text(json.dumps(self.data, ensure_ascii=False, indent=1), encoding="utf-8")
-        os.replace(tmp, path)
+        atomic_write_json(self.path, self.data)
 
     def update(self, key: str, value: Any) -> Any:
         if key not in DEFAULTS:

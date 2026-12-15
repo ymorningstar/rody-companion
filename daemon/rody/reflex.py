@@ -10,6 +10,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 
+from .i18n import normalize_ui_language, translate
 from .voice.wake import normalize_speech
 
 _CAMEL = re.compile(r"\b([A-Za-z]+)\b")
@@ -140,33 +141,17 @@ class ReflexRouter:
         return None
 
 
-def confirmation_for(intent: Intent) -> str:
-    """Short spoken acknowledgement for a reflex action."""
+def confirmation_for(intent: Intent, language: str = "en") -> str:
+    """Short spoken acknowledgement for a reflex action, in the reply language."""
+    voice = normalize_ui_language(language)
     name = intent.name
     if name == "open_app":
-        return f"تمام، بفتح {intent.args.get('target', '')}."
-    if name == "volume_down":
-        return "وطيت الصوت."
-    if name == "volume_up":
-        return "علّيت الصوت."
-    if name == "mute_media":
-        return "كتمت الصوت."
-    if name == "screenshot":
-        return "خدت سكرين شوت."
-    if name == "hibernate":
-        return "داخل وضع السبات. صحيني بـ Ctrl+Alt+R."
-    if name == "full_pause":
-        return "إيقاف كامل. مفيش حاجة شغالة دلوقتي."
-    if name == "mode_wake":
-        return "تمام، هسمع بس لما تناديني بالاسم."
-    if name == "mode_ambient":
-        return "تمام، هفهم من الكلام وبادر لو محتاج."
+        return translate(voice, "reflex.open_app", target=intent.args.get("target", ""))
+    if name in {
+        "volume_down", "volume_up", "mute_media", "screenshot", "hibernate", "full_pause",
+        "mode_wake", "mode_ambient", "forget_last", "stop", "status",
+    }:
+        return translate(voice, f"reflex.{name}")
     if name == "snooze":
-        return f"ماشي، هسكت {intent.args.get('minutes', '')} دقيقة."
-    if name == "forget_last":
-        return "مسحت آخر حاجة من الذاكرة."
-    if name == "stop":
-        return "استنيت."
-    if name == "status":
-        return "موجود وجاهز."
-    return "تمام."
+        return translate(voice, "reflex.snooze", minutes=intent.args.get("minutes", ""))
+    return translate(voice, "reflex.done")

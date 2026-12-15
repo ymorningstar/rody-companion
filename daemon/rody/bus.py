@@ -266,11 +266,36 @@ def proactive(
     )
 
 
+def card(
+    kind: str,
+    title: str,
+    body: str = "",
+    *,
+    risk: str | None = None,
+    actions: list[dict[str, str]] | None = None,
+    card_id: str | None = None,
+) -> Envelope:
+    """A HUD card of any kind (handoff, ghost, voice, observation, error)."""
+    payload: dict[str, Any] = {
+        "nudge_id": card_id or f"card-{secrets.token_hex(4)}",
+        "kind": kind,
+        "title": title,
+        "body": body,
+        "source": kind,
+        "confidence": 1.0,
+    }
+    if risk:
+        payload["risk"] = risk
+    if actions:
+        payload["actions"] = actions
+    return Envelope("event.proactive", payload)
+
+
 def observation(
     summary: str,
     changed: bool,
     distance: int,
-    error_signature: str | None = None,
+    error_fingerprint: str | None = None,
     captured: bool = False,
 ) -> Envelope:
     payload: dict[str, Any] = {
@@ -279,8 +304,8 @@ def observation(
         "distance": distance,
         "captured": captured,
     }
-    if error_signature:
-        payload["error_signature"] = error_signature
+    if error_fingerprint:
+        payload["error_fingerprint"] = error_fingerprint
     return Envelope("event.observation", payload)
 
 

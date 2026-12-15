@@ -8,8 +8,13 @@ reads, so the legend is predictable.
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Sequence
+import logging
+import sys
+from collections.abc import Callable, Iterable, Iterator, Sequence
 from dataclasses import dataclass
+from typing import Any
+
+log = logging.getLogger(__name__)
 
 INTERACTIVE_ROLES = frozenset(
     {
@@ -124,6 +129,75 @@ def build_marks(
         Mark(id=index + 1, rect=el.rect, label=el.name.strip() or el.normalised_role(), role=el.normalised_role())
         for index, el in enumerate(kept)
     ]
+
+
+def _uia_walker(max_depth: int = 7, max_nodes: int = 4000) -> Iterator[UIElement]:
+    """Walk the Windows UIAutomation tree, yielding interactive controls.
+
+    Imported lazily: `uiautomation` only exists on Windows and only when the
+    vision extra is installed. Any COM failure ends the walk gracefully.
+    """
+    if sys.platform != "win32":
+        return
+    try:
+        import uiautomation as auto  # type: ignore[import-not-found]
+    except ImportError:
+        return
+    try:
+        root = auto.GetRootControl()
+    except Exception as exc:  # pragma: no cover - COM path
+        log.debug("UIA root unavailable: %s", exc)
+        return
+    stack: list[tuple[Any, int]] = [(root, 0)]
+    seen = 0
+    while stack and seen < max_nodes:
+        control, depth = stack.pop()
+        seen += 1
+        try:
+            rect = control.BoundingRectangle
+            elements = UIElement(
+                name=str(getattr(control, "Name", "") or ""),
+                role=str(getattr(control, "ControlTypeName", "") or ""),
+                rect=(
+                    float(getattr(rect, "left", 0)),
+                    float(getattr(rect, "top", 0)),
+                    float(max(0, getattr(rect, "right", 0) - getattr(rect, "left", 0))),
+                    float(max(0, getattr(rect, "bottom", 0) - getattr(rect, "top", 0))),
+                ),
+                enabled=bool(getattr(control, "IsEnabled", True)),
+                offscreen=bool(getattr(control, "IsOffscreen", False)),
+                control_id=str(getattr(control, "AutomationId", "") or ""),
+            )
+        except Exception:  # pragma: no cover - a control can vanish mid-walk
+            continue
+        yield elements
+        if depth >= max_depth:
+            continue
+        try:
+            children = control.GetChildren()
+        except Exception:  # pragma: no cover
+            children = []
+        stack.extend((child, depth + 1) for child in children)
+
+
+def capture_live_marks(
+    *,
+    max_marks: int = 60,
+    walker: Callable[[], Iterable[UIElement]] | None = None,
+) -> list[Mark]:
+    """Capture real live UIA elements as Set-of-Mark badges.
+
+    Returns an empty list on non-Windows hosts, when `uiautomation` is absent,
+    or when the COM walk fails — the agent loop then falls back to screenshot
+    reasoning instead of inventing click targets. Tests inject a `walker`.
+    """
+    source = walker or _uia_walker
+    try:
+        elements = list(source())
+    except Exception as exc:  # pragma: no cover - defensive
+        log.debug("live UIA capture failed: %s", exc)
+        return []
+    return build_marks(elements, max_marks=max_marks)
 
 
 def legend(marks: Sequence[Mark]) -> str:

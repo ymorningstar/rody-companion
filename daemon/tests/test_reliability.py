@@ -132,14 +132,19 @@ def test_autostart_user_scope():
 def test_greeting_composition():
     assert time_bucket(8) == "morning" and time_bucket(23) == "night"
     text = compose_greeting(
-        now=datetime(2026, 12, 15, 8, 0), twin_name="يوسف", unresolved=2, ready_gifts=1,
+        now=datetime(2026, 12, 15, 8, 0), twin_name="Youssif", unresolved=2, ready_gifts=1,
         cron_items=3, listening_mode="ambient",
     )
-    assert "صباح الخير يا يوسف" in text
+    assert "Good morning Youssif" in text
     assert "gift" in text and "2" in text and "3" in text
-    assert "هبادر" in text
+    assert "listen" in text
     sleep = compose_greeting(now=datetime(2026, 12, 15, 23, 0), power_state="hibernate")
     assert "Ctrl+Alt+R" in sleep
+    arabic = compose_greeting(
+        now=datetime(2026, 12, 15, 8, 0), twin_name="يوسف", unresolved=2, ready_gifts=1,
+        cron_items=3, listening_mode="ambient", language="ar",
+    )
+    assert "صباح الخير يا يوسف" in arabic and "هبادر" in arabic
 
 
 # ── cues ────────────────────────────────────────────────────────────────────

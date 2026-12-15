@@ -10,7 +10,6 @@ step so a crash resumes exactly where it stopped.
 from __future__ import annotations
 
 import json
-import os
 import time
 import uuid
 from dataclasses import asdict, dataclass, field
@@ -18,6 +17,8 @@ from pathlib import Path
 from typing import Any
 
 from .agent.planner import FENCE
+from .i18n import translate
+from .storage import atomic_write_json, read_json
 
 AVENUES = ("tool", "uia", "sandbox", "research")
 
@@ -59,15 +60,19 @@ class GoalState:
         return len(self.plan) - len(self.completed)
 
 
-def heuristic_plan(goal: str) -> GoalState:
+def heuristic_plan(goal: str, language: str = "en") -> GoalState:
     """A real deterministic plan for when no model is configured."""
     run_id = f"goal-{uuid.uuid4().hex[:6]}"
     vague = len(goal.split()) < 4
-    questions = ["إيه النتيجة اللي عايزها بالظبط؟", "في أداة معينة بتحب تستخدمها؟"] if vague else []
+    questions = (
+        [translate(language, "orchestrator.question_result"), translate(language, "orchestrator.question_tool")]
+        if vague
+        else []
+    )
     plan = [
-        PlanItem("tool", "search existing tools/extensions", f"look for a vetted tool that already solves: {goal}"),
-        PlanItem("uia", "drive the relevant app or browser", "use UIA + Set-of-Mark to operate the real interface"),
-        PlanItem("sandbox", "compose code and tests if no tool fits", "write the smallest working solution inside the sandbox"),
+        PlanItem("tool", translate(language, "orchestrator.step_tool"), f"look for a vetted tool that already solves: {goal}"),
+        PlanItem("uia", translate(language, "orchestrator.step_uia"), "use UIA + Set-of-Mark to operate the real interface"),
+        PlanItem("sandbox", translate(language, "orchestrator.step_sandbox"), "write the smallest working solution inside the sandbox"),
     ]
     return GoalState(run_id=run_id, goal=goal, plan=plan, questions=questions, updated_ms=int(time.time() * 1000))
 
@@ -79,10 +84,10 @@ class Orchestrator:
         self.history = history
 
     def load(self) -> GoalState | None:
-        if not self.state_path.exists():
+        data = read_json(self.state_path, default=None)
+        if not isinstance(data, dict):
             return None
         try:
-            data = json.loads(self.state_path.read_text(encoding="utf-8"))
             plan = [PlanItem(**item) for item in data.get("plan", [])]
             return GoalState(
                 run_id=data["run_id"],
@@ -93,15 +98,12 @@ class Orchestrator:
                 questions=list(data.get("questions", [])),
                 updated_ms=int(data.get("updated_ms", 0)),
             )
-        except (OSError, ValueError, KeyError, TypeError):
+        except (KeyError, TypeError, ValueError):
             return None
 
     def save(self, state: GoalState) -> GoalState:
         state.updated_ms = int(time.time() * 1000)
-        self.state_path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = self.state_path.with_suffix(self.state_path.suffix + ".tmp")
-        tmp.write_text(json.dumps(state.snapshot(), ensure_ascii=False, indent=1), encoding="utf-8")
-        os.replace(tmp, self.state_path)
+        atomic_write_json(self.state_path, state.snapshot())
         return state
 
     def parse_plan(self, goal: str, raw: str) -> GoalState:

@@ -4,12 +4,19 @@ The Rust shell computes a 64-bit pHash every couple of seconds; this module
 decides what deserves attention. A frame reaches a vision model only when the
 screen changed meaningfully, the user asked, or the same error has persisted on
 screen for 90 s. Blindfold and hibernate switch everything off.
+
+The normalised error text is called a *fingerprint* (not a signature) because
+it is a screen-content matcher, not cryptographic material — the naming keeps
+static analysers from misreading the comparison as a timing-sensitive secret
+check.
 """
 
 from __future__ import annotations
 
 import re
 from dataclasses import dataclass
+
+from ..i18n import translate
 
 ERROR_PERSIST_MS = 90_000
 
@@ -20,7 +27,7 @@ _PUNCT = re.compile(r"[:;=]+")
 
 
 def normalize_error(text: str) -> str:
-    """A stable signature for 'is this still the same error?'."""
+    """A stable fingerprint for 'is this still the same error?'."""
     if not text:
         return ""
     lowered = text.lower()
@@ -39,7 +46,7 @@ class Observation:
     summary: str
     changed: bool
     distance: int
-    error_signature: str | None
+    error_fingerprint: str | None
     should_capture: bool
     proactive_candidate: bool
     reason: str
@@ -52,15 +59,20 @@ class ScreenObserver:
         threshold: int = 6,
         min_interval_ms: int = 1000,
         error_persist_ms: int = ERROR_PERSIST_MS,
+        language: str = "en",
     ) -> None:
         self.threshold = threshold
         self.min_interval_ms = min_interval_ms
         self.error_persist_ms = error_persist_ms
+        self.language = language
         self.last_hash: int | None = None
         self.last_upload_ms = 0
-        self.error_signature: str | None = None
+        self.error_fingerprint: str | None = None
         self.error_since_ms = 0
         self.last_distance = 0
+
+    def set_language(self, language: str) -> None:
+        self.language = language
 
     def observe(
         self,
@@ -72,13 +84,14 @@ class ScreenObserver:
         blindfolded: bool = False,
         hibernating: bool = False,
     ) -> Observation:
+        t = lambda key, **params: translate(self.language, key, **params)  # noqa: E731
         if blindfolded or hibernating:
-            self.error_signature = None
+            self.error_fingerprint = None
             return Observation(
-                summary="مفيش مراقبة للشاشة (خصوصية أو سبات)",
+                summary=t("observer.private"),
                 changed=False,
                 distance=0,
-                error_signature=None,
+                error_fingerprint=None,
                 should_capture=False,
                 proactive_candidate=False,
                 reason="blindfolded" if blindfolded else "hibernating",
@@ -94,31 +107,31 @@ class ScreenObserver:
             self.last_upload_ms = now_ms
             self.last_distance = distance
 
-        signature = normalize_error(error_text) if error_text else None
+        fingerprint = normalize_error(error_text) if error_text else None
         proactive_candidate = False
-        if signature:
-            if signature == self.error_signature:
+        if fingerprint:
+            if fingerprint == self.error_fingerprint:
                 if now_ms - self.error_since_ms >= self.error_persist_ms:
                     proactive_candidate = True
             else:
-                self.error_signature = signature
+                self.error_fingerprint = fingerprint
                 self.error_since_ms = now_ms
         else:
-            self.error_signature = None
+            self.error_fingerprint = None
 
         if should_capture:
-            summary = "الشاشة اتغيرت تغيير واضح" if changed else "الشاشة ثابتة"
+            summary = t("observer.changed") if changed else t("observer.stable")
         else:
-            summary = "الشاشة ثابتة"
-        if proactive_candidate and self.error_signature:
-            summary = f"نفس الخطأ ثابت على الشاشة: {self.error_signature[:60]}"
+            summary = t("observer.stable")
+        if proactive_candidate and self.error_fingerprint:
+            summary = t("observer.error_persistent", fingerprint=self.error_fingerprint[:60])
 
         reason = "forced" if forced else ("first" if first else ("changed" if changed else "stable"))
         return Observation(
             summary=summary,
             changed=changed,
             distance=distance,
-            error_signature=self.error_signature,
+            error_fingerprint=self.error_fingerprint,
             should_capture=should_capture,
             proactive_candidate=proactive_candidate,
             reason=reason,

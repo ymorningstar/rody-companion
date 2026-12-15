@@ -14,6 +14,10 @@ from __future__ import annotations
 
 import array
 import asyncio
+import logging
+import shutil
+import subprocess
+import tempfile
 import time
 from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
@@ -24,7 +28,10 @@ from ..tts_router import prepare
 from .aec import EchoGuard
 from .segmenter import detect_lang, split_sentences
 
+log = logging.getLogger(__name__)
+
 TIER_ORDER = ("cloning", "streaming", "online")
+DEFAULT_PCM_RATE = 24000
 
 
 @dataclass(frozen=True, slots=True)
@@ -50,6 +57,89 @@ def _pcm16(samples: Any) -> bytes:
 
     clipped = np.clip(np.asarray(samples, dtype=np.float32), -1.0, 1.0)
     return (clipped * 32767.0).astype("<i2").tobytes()
+
+
+def parse_pcm_mime(mime: str) -> int | None:
+    """`audio/pcm;rate=22050` → 22050. None when the rate is absent/malformed."""
+    if not mime.lower().startswith("audio/pcm"):
+        return None
+    for part in mime.split(";")[1:]:
+        key, _, value = part.strip().partition("=")
+        if key.strip().lower() == "rate":
+            try:
+                rate = int(value.strip())
+            except ValueError:
+                return None
+            return rate if 8_000 <= rate <= 192_000 else None
+    return None
+
+
+def _decode_with_miniaudio(data: bytes) -> tuple[bytes, int] | None:
+    try:
+        import miniaudio
+    except ImportError:
+        return None
+    try:
+        decoded = miniaudio.decode(
+            data,
+            output_format=miniaudio.SampleFormat.SIGNED16,
+            nchannels=1,
+            sample_rate=DEFAULT_PCM_RATE,
+        )
+        return bytes(decoded.samples), int(decoded.sample_rate)
+    except Exception as exc:  # pragma: no cover - codec-specific
+        log.debug("miniaudio could not decode the clip: %s", exc)
+        return None
+
+
+def _decode_with_audioop_like(data: bytes) -> tuple[bytes, int] | None:
+    """Last-resort MP3 decode through a local ffmpeg binary."""
+    ffmpeg = shutil.which("ffmpeg")
+    if not ffmpeg:
+        return None
+    with tempfile.NamedTemporaryFile(suffix=".mp3", delete=False) as handle:
+        handle.write(data)
+        path = handle.name
+    try:
+        process = subprocess.run(
+            [ffmpeg, "-v", "quiet", "-i", path, "-f", "s16le", "-ac", "1", "-ar", str(DEFAULT_PCM_RATE), "-"],
+            capture_output=True,
+            timeout=20,
+            check=False,
+        )
+        if process.returncode == 0 and process.stdout:
+            return process.stdout, DEFAULT_PCM_RATE
+        log.debug("ffmpeg decode failed with code %s", process.returncode)
+        return None
+    finally:
+        try:
+            import os
+
+            os.unlink(path)
+        except OSError as exc:  # pragma: no cover - temp file may be locked
+            log.debug("could not remove temp audio file: %s", exc, exc_info=exc)
+
+
+def decode_audio(data: bytes, mime: str) -> tuple[bytes, int]:
+    """Normalise any engine output to mono int16 PCM at its true sample rate.
+
+    edge-tts emits MP3; sherpa/chatterbox emit raw PCM with `rate=` in the
+    mime. Feeding MP3 bytes to a 24 kHz int16 stream is the bug this function
+    exists to prevent.
+    """
+    pcm_rate = parse_pcm_mime(mime)
+    if pcm_rate is not None:
+        return data[: len(data) - (len(data) % 2)], pcm_rate
+    if mime.lower() in {"audio/mpeg", "audio/mp3", "audio/x-mp3"} or data[:3] == b"ID3":
+        decoded = _decode_with_miniaudio(data) or _decode_with_audioop_like(data)
+        if decoded is None:
+            raise EngineUnavailable(
+                "no MP3 decoder is available for the online voice",
+                hint="pip install miniaudio (or install ffmpeg on PATH)",
+            )
+        return decoded
+    # Unknown but plausibly PCM: honour a declared rate or default.
+    return data[: len(data) - (len(data) % 2)], DEFAULT_PCM_RATE
 
 
 def probe_engines() -> dict[str, bool]:
@@ -97,7 +187,7 @@ class EdgeTtsEngine:
             raise EngineUnavailable("edge-tts is not installed") from exc
         communicate = edge_tts.Communicate(
             text,
-            self.voice_for(lang),
+            str(params.get("voice") or self.voice_for(lang)),
             rate=params.get("rate", "+0%"),
             pitch=params.get("pitch", "+0Hz"),
         )
@@ -228,13 +318,20 @@ class NullSink:
 
 
 class SoundDeviceSink:
+    """Mono int16 output that decodes the engine's real format first."""
+
     def __init__(self) -> None:
         self._stream = None
         self._sd = None
+        self._rate = 0
 
     def _ensure(self, rate: int):  # pragma: no cover - device path
-        if self._stream is not None:
+        if self._stream is not None and self._rate == rate:
             return
+        if self._stream is not None:
+            self._stream.stop()
+            self._stream.close()
+            self._stream = None
         try:
             import sounddevice as sd
         except ImportError as exc:
@@ -242,11 +339,13 @@ class SoundDeviceSink:
         self._sd = sd
         self._stream = sd.OutputStream(samplerate=rate, channels=1, dtype="int16")
         self._stream.start()  # type: ignore[attr-defined]
+        self._rate = rate
 
-    def write(self, data: bytes, mime: str) -> None:  # pragma: no cover
-        self._ensure(24000)
+    def write(self, data: bytes, mime: str) -> None:  # pragma: no cover - device path
+        pcm_bytes, rate = decode_audio(data, mime)
+        self._ensure(rate)
         pcm = array.array("h")
-        pcm.frombytes(data[: len(data) - (len(data) % 2)])
+        pcm.frombytes(pcm_bytes)
         self._stream.write(pcm)  # type: ignore[attr-defined]
 
     def stop(self) -> None:  # pragma: no cover
@@ -257,6 +356,7 @@ class SoundDeviceSink:
         if self._stream is not None:
             self._stream.close()
             self._stream = None
+            self._rate = 0
 
 
 @dataclass
@@ -268,6 +368,7 @@ class SpeechItem:
     humor_dial: float
     stressed: bool
     params_hint: dict[str, Any] = field(default_factory=dict)
+    voice: str | None = None
 
 
 class Speaker:
@@ -327,6 +428,7 @@ class Speaker:
         mood: str = "neutral",
         humor_dial: float = 0.5,
         stressed: bool = False,
+        voice: str | None = None,
     ) -> int:
         """Queue a reply, split into speakable chunks. Returns chunk count."""
         self.start()
@@ -343,6 +445,7 @@ class Speaker:
                     humor_dial=humor_dial,
                     stressed=stressed,
                     params_hint=prepared.params,
+                    voice=voice,
                 )
             )
         self._said_at = time.monotonic()
@@ -356,6 +459,8 @@ class Speaker:
             generation = self.generation
             started = time.monotonic()
             params = dict(item.params_hint)
+            if item.voice:
+                params["voice"] = item.voice
             try:
                 audio = await self.engine.synthesize(item.text, item.lang, params)
             except EngineUnavailable:

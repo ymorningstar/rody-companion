@@ -8,11 +8,14 @@ put Rody to sleep, never wake it (the microphone is off; it cannot hear you).
 
 from __future__ import annotations
 
-import json
+import logging
 from dataclasses import dataclass, field
 from pathlib import Path
 
 from .errors import PowerStateError
+from .storage import atomic_write_json, read_json
+
+log = logging.getLogger(__name__)
 
 ACTIVE = "active"
 HIBERNATE = "hibernate"
@@ -42,21 +45,19 @@ class PowerController:
     def __post_init__(self) -> None:
         if self.state not in MODES:
             self.state = ACTIVE
-        if self.path and Path(self.path).exists():
-            try:
-                data = json.loads(Path(self.path).read_text(encoding="utf-8"))
+        if self.path:
+            data = read_json(self.path, default=None)
+            if isinstance(data, dict):
                 restored = data.get("state")
                 if restored in MODES:
                     self.state = restored
-            except (OSError, ValueError):
-                pass
+            elif data is not None:
+                log.debug("ignoring unreadable power state in %s", self.path)
 
     def _persist(self) -> None:
         if not self.path:
             return
-        path = Path(self.path)
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(json.dumps({"state": self.state, "by": self.by}, indent=1), encoding="utf-8")
+        atomic_write_json(self.path, {"state": self.state, "by": self.by})
 
     def enter(self, mode: str, by: str = "voice", now_ms: int = 0) -> str:
         if mode not in MODES:

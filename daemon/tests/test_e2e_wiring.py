@@ -9,6 +9,7 @@ from types import SimpleNamespace
 from rody import bus
 from rody.config import Settings
 from rody.listening import ListeningController
+from rody.net import no_proxy_opener
 from rody.power import PowerController
 from rody.remote import RemoteApp
 from rody.server import RodySession
@@ -129,7 +130,7 @@ async def test_council_runs_over_the_wire(tmp_path):
 def _get(url, headers=None):
     request = urllib.request.Request(url, headers=headers or {})
     try:
-        with urllib.request.urlopen(request, timeout=5) as response:
+        with no_proxy_opener().open(request, timeout=5) as response:
             return response.status, response.read().decode("utf-8")
     except urllib.error.HTTPError as exc:
         return exc.code, exc.read().decode("utf-8")
@@ -143,7 +144,7 @@ def _post(url, payload, headers=None):
         method="POST",
     )
     try:
-        with urllib.request.urlopen(request, timeout=5) as response:
+        with no_proxy_opener().open(request, timeout=5) as response:
             return response.status, response.read().decode("utf-8")
     except urllib.error.HTTPError as exc:
         return exc.code, exc.read().decode("utf-8")

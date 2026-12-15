@@ -15,6 +15,7 @@ import re
 import sys
 import time
 import uuid
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -158,6 +159,7 @@ class Sandbox:
         name: str = "script",
         env: dict[str, str] | None = None,
         skip_lint: bool = False,
+        on_line: Callable[[str], None] | None = None,
     ) -> ScriptRun:
         if not skip_lint:
             ok, error = await self.lint_async(code, lang)
@@ -177,6 +179,7 @@ class Sandbox:
                 interpreter, str(path),
                 cwd=str(path.parent),
                 env=self._clean_env(env),
+                stdin=asyncio.subprocess.PIPE,
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.STDOUT,
             )
@@ -187,32 +190,64 @@ class Sandbox:
         run.status = "running"
         run.started_ms = int(time.time() * 1000)
         self._procs[run.run_id] = process
+        total = 0
+        truncated = False
+
+        async def reader() -> None:
+            nonlocal total, truncated
+            assert process.stdout is not None
+            while True:
+                line = await process.stdout.readline()
+                if not line:
+                    return
+                total += len(line)
+                if total > self.max_output_bytes:
+                    truncated = True
+                    continue
+                text = line.decode("utf-8", "replace").rstrip("\r\n")
+                if len(run.lines) < 400:
+                    run.lines.append(text)
+                if on_line is not None:
+                    with contextlib.suppress(Exception):  # HUD callback is best-effort
+                        on_line(text)
+
+        reader_task = asyncio.create_task(reader())
         try:
-            output = await asyncio.wait_for(process.communicate(), timeout=self.timeout_s)
-            raw = output[0] or b""
+            await asyncio.wait_for(process.wait(), timeout=self.timeout_s)
+            await asyncio.wait_for(reader_task, timeout=2.0)
             run.exit_code = process.returncode
             run.status = "done" if process.returncode == 0 else "failed"
         except TimeoutError:
             process.kill()
             with contextlib.suppress(ProcessLookupError):
                 await process.wait()
+            reader_task.cancel()
+            with contextlib.suppress(asyncio.CancelledError, TimeoutError):
+                await reader_task
             run.status = "timeout"
             run.exit_code = None
-            raw = b"timed out"
+            run.lines.append("timed out")
         finally:
             self._procs.pop(run.run_id, None)
             run.finished_ms = int(time.time() * 1000)
-        if len(raw) > self.max_output_bytes:
-            raw = raw[: self.max_output_bytes]
-            run.truncated = True
-        text = raw.decode("utf-8", "replace")
-        run.lines = text.splitlines()[:400]
+        run.truncated = truncated
         if self.history is not None:
             self.history.record(
                 "script", run.name, body="\n".join(run.lines[-40:]),
                 ref=run.run_id, status=run.status, meta={"lang": run.lang, "exit_code": run.exit_code},
             )
         return run
+
+    def send_input(self, run_id: str, text: str) -> bool:
+        """Write one line to a running script's stdin (Live Agent Workspace)."""
+        process = self._procs.get(run_id)
+        if process is None or process.stdin is None:
+            return False
+        try:
+            process.stdin.write((text.rstrip("\n") + "\n").encode("utf-8"))
+            return True
+        except (BrokenPipeError, RuntimeError):
+            return False
 
     def kill(self, run_id: str) -> bool:
         process = self._procs.get(run_id)

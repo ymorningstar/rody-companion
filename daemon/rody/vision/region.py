@@ -10,6 +10,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from ..errors import RodyError
+from ..i18n import translate
 
 MIN_REGION = 0.004  # 0.4 % of the screen on either axis
 
@@ -57,13 +58,9 @@ class RegionRequest:
             bbox=(box[0], box[1], box[2], box[3]),
         )
 
-    def prompt(self) -> str:
+    def prompt(self, language: str = "en") -> str:
         x, y, w, h = self.bbox
-        return (
-            f"المستخدم حاطط دائرة على منطقة معينة في الشاشة (x={x:.3f}, y={y:.3f}, w={w:.3f}, h={h:.3f} من مساحة الشاشة).\n"
-            f"سؤاله: «{self.question}»\n"
-            "جاوب بالعربي المصري في جملتين. اشرح اللي جوه التحديد بالظبط، ولو ده عنصر تفاعلي قول إيه وظيفته."
-        )
+        return translate(language, "region.prompt", x=x, y=y, w=w, h=h, question=self.question)
 
     def snapshot(self) -> dict[str, object]:
         return {"question": self.question, "bbox": list(self.bbox), "points": len(self.points), "needs_shell_capture": True}

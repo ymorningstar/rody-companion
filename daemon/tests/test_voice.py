@@ -262,7 +262,8 @@ def test_reflex_snooze_durations():
     assert parse_duration_minutes("5 دقايق") == 5
     assert parse_duration_minutes("ساعتين") == 120
     assert router.match("اسكت").name == "stop"
-    assert "دقيقة" in confirmation_for(router.match("اسكت لمدة 10 دقايق"))
+    assert "minute" in confirmation_for(router.match("اسكت لمدة 10 دقايق"))
+    assert "دقيقة" in confirmation_for(router.match("اسكت لمدة 10 دقايق"), language="ar-EG")
 
 
 # ── listening ───────────────────────────────────────────────────────────────

@@ -126,10 +126,13 @@ def test_observer_persistent_error_becomes_nudge_candidate():
     assert not obs.observe(1, 30_000, error_text="Vite proxy ECONNREFUSED 5173").proactive_candidate
     candidate = obs.observe(1, 91_000, error_text="Vite proxy ECONNREFUSED 5173")
     assert candidate.proactive_candidate
-    assert "نفس الخطأ" in candidate.summary
+    assert "same error" in candidate.summary
     # A different error resets the clock.
     reset = obs.observe(1, 100_000, error_text="TypeError cannot read x")
     assert not reset.proactive_candidate
+    arabic = ScreenObserver(error_persist_ms=90_000, language="ar")
+    arabic.observe(1, 0, error_text="Vite proxy ECONNREFUSED 5173")
+    assert "نفس الخطأ" in arabic.observe(1, 91_000, error_text="Vite proxy ECONNREFUSED 5173").summary
 
 
 # ── clipboard ───────────────────────────────────────────────────────────────

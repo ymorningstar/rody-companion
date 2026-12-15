@@ -11,6 +11,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from .i18n import translate
+
 MODES = ("ambient", "wake_word", "hibernate")
 INTERVENE_THRESHOLD = 0.60
 
@@ -83,7 +85,7 @@ class ListeningController:
             return has_wake
         return has_wake or not self.is_snoozed(now_ms)
 
-    def tact_gate(self, signal: AmbientSignal, *, now_ms: int = 0) -> GateDecision:
+    def tact_gate(self, signal: AmbientSignal, *, now_ms: int = 0, language: str = "en") -> GateDecision:
         if self.mode != "ambient":
             return GateDecision(False, 0.0, "not_ambient")
         if signal.focused_on_call:
@@ -111,15 +113,15 @@ class ListeningController:
 
         if confidence < INTERVENE_THRESHOLD:
             return GateDecision(False, confidence, "low_confidence")
-        prompt = self._gentle_prompt(signal)
+        prompt = self._gentle_prompt(signal, language)
         return GateDecision(True, confidence, "high_confidence", prompt)
 
     @staticmethod
-    def _gentle_prompt(signal: AmbientSignal) -> str:
+    def _gentle_prompt(signal: AmbientSignal, language: str = "en") -> str:
         if signal.screen_error:
-            return "شايف نفس الخطأ على الشاشة… تحب أبصلك عليه؟"
+            return translate(language, "listening.ask_error")
         if signal.is_frustrated:
-            return "واضح إن الحاجة دي مضايقاك. تحب أساعد؟"
+            return translate(language, "listening.ask_frustrated")
         if signal.is_actionable:
-            return "تحب أعملها معاك؟"
-        return "تحب أفكر معاك في دي؟"
+            return translate(language, "listening.ask_actionable")
+        return translate(language, "listening.ask_think")

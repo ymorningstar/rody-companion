@@ -7,7 +7,10 @@ tested on any OS with an in-memory fake.
 
 from __future__ import annotations
 
+import logging
 from typing import Protocol
+
+log = logging.getLogger(__name__)
 
 RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
 VALUE_NAME = "RodyCompanion"
@@ -45,8 +48,8 @@ class WindowsRegistry:
         try:
             with self._open(self._winreg.KEY_SET_VALUE) as key:  # type: ignore[attr-defined]
                 self._winreg.DeleteValue(key, name)  # type: ignore[attr-defined]
-        except OSError:
-            pass
+        except OSError as exc:  # pragma: no cover - key/value may not exist
+            log.debug("autostart remove failed: %s", exc, exc_info=exc)
 
 
 class Autostart:

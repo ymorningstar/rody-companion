@@ -126,6 +126,9 @@ class WebSearchConnector:
     SNIPPET = re.compile(r'class="[^"]*result__snippet[^"]*"[^>]*>(.*?)</a>', re.DOTALL)
     TAG = re.compile(r"<[^>]+>")
 
+    def __init__(self, guard: Any = None) -> None:
+        self.guard = guard
+
     @classmethod
     def parse_results(cls, html: str, limit: int = 8) -> list[dict[str, str]]:
         titles = cls.RESULT.findall(html or "")
@@ -144,6 +147,10 @@ class WebSearchConnector:
         import urllib.request
 
         url = "https://html.duckduckgo.com/html/?q=" + urllib.parse.quote(query)
+        if self.guard is not None:
+            verdict = self.guard.inspect(url)
+            if not verdict.allowed:
+                raise ToolNotAllowed(f"egress blocked ({verdict.reason}): {verdict.host}")
         request = urllib.request.Request(url, headers={"User-Agent": "rody-daemon/0.1"})
 
         def fetch():

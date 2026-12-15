@@ -8,6 +8,7 @@ three stores in the same call.
 
 from __future__ import annotations
 
+import logging
 import re
 from dataclasses import dataclass
 from pathlib import Path
@@ -15,6 +16,8 @@ from pathlib import Path
 from ..redact import Redactor
 from .store import MemoryStore
 from .twin import Twin
+
+log = logging.getLogger(__name__)
 
 #: (pattern, kind, capture group). Order matters: more specific first.
 RULES: tuple[tuple[re.Pattern[str], str, int], ...] = (
@@ -133,8 +136,8 @@ class MemoryExtractor:
             try:
                 memory = Path(self.memory_md).read_text(encoding="utf-8")
                 markdown = markdown + "\n" + memory
-            except OSError:
-                pass
+            except OSError as exc:
+                log.debug("could not read %s: %s", self.memory_md, exc, exc_info=exc)
         Path(path).parent.mkdir(parents=True, exist_ok=True)
         Path(path).write_text(markdown, encoding="utf-8")
         return markdown

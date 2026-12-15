@@ -125,16 +125,13 @@ class MemoryStore:
         return int(self._conn.execute("SELECT COUNT(*) FROM notes").fetchone()[0])
 
     def list(self, *, kind: str | None = None, limit: int = 50, pinned_only: bool = False) -> list[dict[str, Any]]:
-        clauses, params = [], []
-        if kind:
-            clauses.append("kind=?")
-            params.append(kind)
-        if pinned_only:
-            clauses.append("pinned=1")
-        where = f" WHERE {' AND '.join(clauses)}" if clauses else ""
+        # Static SQL: optional filters are bound parameters, never interpolated.
+        # `(? IS NULL OR kind = ?)` keeps one query shape for every call site.
         rows = self._conn.execute(
-            f"SELECT id, ts, kind, text, tags, source, pinned FROM notes{where} ORDER BY id DESC LIMIT ?",
-            (*params, limit),
+            "SELECT id, ts, kind, text, tags, source, pinned FROM notes "
+            "WHERE (? IS NULL OR kind = ?) AND (? = 0 OR pinned = 1) "
+            "ORDER BY id DESC LIMIT ?",
+            (kind, kind, int(pinned_only), limit),
         ).fetchall()
         return [dict(row) for row in rows]
 

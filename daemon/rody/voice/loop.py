@@ -8,12 +8,14 @@ dormant — it does not raise and it does not block the rest of the daemon.
 from __future__ import annotations
 
 import asyncio
+import logging
 import threading
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
 from ..errors import EngineUnavailable
+from ..i18n import translate
 from ..listening import ListeningController
 from ..power import PowerController
 from .aec import EchoGuard
@@ -22,6 +24,7 @@ from .vad import EnergyVad
 from .wake import WakeMatcher
 
 FRAME = 320  # 20 ms @ 16 kHz
+log = logging.getLogger(__name__)
 
 
 @dataclass
@@ -96,11 +99,12 @@ class VoiceLoop:
         missing = [name for name, ok in components.items() if not ok and name in {"audio", "stt"}]
         voice_ok = components["online_voice"] or components["streaming_voice"] or components["cloning_voice"]
         available = not missing and voice_ok
+        language = getattr(self.settings, "ui_language", "en")
         reason = ""
         if missing:
-            reason = "ناقص: " + ", ".join(missing)
+            reason = translate(language, "voice.missing", modules=", ".join(missing))
         elif not voice_ok:
-            reason = "مفيش محرك صوت مثبت"
+            reason = translate(language, "voice.no_engine")
         return VoiceStatus(available=available, reason=reason, components=components)
 
     async def start(self) -> VoiceStatus:
@@ -130,7 +134,9 @@ class VoiceLoop:
             self._emit("listening_started")
             return self.status
         except Exception as exc:  # pragma: no cover - device failure
-            self.status.reason = f"الميكروفون مش متاح: {exc}"
+            self.status.reason = translate(
+                getattr(self.settings, "ui_language", "en"), "voice.mic_unavailable", reason=str(exc)
+            )
             self.status.running = False
             return self.status
 
@@ -139,8 +145,8 @@ class VoiceLoop:
             try:
                 self.stream.stop()
                 self.stream.close()
-            except Exception:
-                pass
+            except Exception as exc:  # pragma: no cover - device teardown
+                log.debug("voice stream teardown: %s", exc)
             self.stream = None
         if self.status.running:
             self._emit("listening_stopped")

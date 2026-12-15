@@ -9,6 +9,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from .errors import ConfigError
+from .i18n import normalize_speech_language, normalize_ui_language
 
 DEFAULT_PORT = 7431
 ROLE_NAMES = (
@@ -87,6 +88,9 @@ class Settings:
     screen_threshold: int = 6
     sandbox_timeout_s: int = 120
     telegram: bool = False
+    #: English is the strict default; Arabic is a first-class alternative.
+    ui_language: str = "en"
+    speech_language: str = "en"
 
     def __post_init__(self) -> None:
         if self.db_path is None:
@@ -171,6 +175,8 @@ class Settings:
             screen_threshold=num("RODY_SCREEN_THRESHOLD", 6),
             sandbox_timeout_s=num("RODY_SANDBOX_TIMEOUT_S", 120),
             telegram=_bool(environ.get("RODY_TELEGRAM_ENABLED")),
+            ui_language=normalize_ui_language(environ.get("RODY_UI_LANGUAGE", "en")),
+            speech_language=normalize_speech_language(environ.get("RODY_SPEECH_LANGUAGE", "en")),
         )
 
     def new_token(self) -> str:

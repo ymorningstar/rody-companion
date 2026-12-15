@@ -7,6 +7,8 @@ a false Red costs one confirmation; a false Green can delete something.
 
 from __future__ import annotations
 
+from ..i18n import translate
+
 GREEN = "green"
 YELLOW = "yellow"
 RED = "red"
@@ -75,9 +77,9 @@ def needs_confirmation(risk: str, *, trust_yellow: bool = False) -> bool:
     return False
 
 
-def describe(risk: str) -> str:
+def describe(risk: str, language: str = "en") -> str:
     if risk == RED:
-        return "خطوة حساسة — محتاجة تأكيد صريح منك"
+        return translate(language, "risk.red")
     if risk == YELLOW:
-        return "هتعدّل حاجة — هعرضها الأول وأكمل بعد موافقتك"
-    return "خطوة آمنة للقراءة أو التنقل"
+        return translate(language, "risk.yellow")
+    return translate(language, "risk.green")

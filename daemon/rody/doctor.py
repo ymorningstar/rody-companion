@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import ctypes
 import importlib.util
+import logging
 import os
 import platform
 import shutil
@@ -18,6 +19,8 @@ from typing import Any
 
 from .config import Settings
 from .providers.catalog import PROVIDERS
+
+log = logging.getLogger(__name__)
 
 OPTIONAL = (
     ("faster_whisper", "voice", "pip install 'rody-daemon[voice]'"),
@@ -153,8 +156,8 @@ class Doctor:
                     return "high-vram"
                 if total_mb >= 4_000:
                     return "rtx-6gb-balanced"
-        except Exception:
-            pass
+        except Exception as exc:  # pragma: no cover - driver/binding variance
+            log.debug("VRAM profile probe failed: %s", exc, exc_info=exc)
         return "cpu-gaming-lite"
 
     # ── entry ──────────────────────────────────────────────────────────────

@@ -12,7 +12,7 @@ import html
 import json
 import shutil
 import uuid
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, field
 from datetime import date
 from pathlib import Path
@@ -59,7 +59,7 @@ class Gift:
 class NightShiftExplorer:
     def __init__(
         self,
-        allowlist: list[Path | str],
+        allowlist: Sequence[Path | str],
         gifts_dir: Path | str,
         *,
         redactor: Redactor | None = None,

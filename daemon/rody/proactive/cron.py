@@ -7,8 +7,8 @@ keep firing during hibernate.
 
 from __future__ import annotations
 
-import json
-import os
+import builtins
+import logging
 import re
 import time
 import uuid
@@ -16,7 +16,10 @@ from dataclasses import asdict, dataclass
 from datetime import datetime, timedelta
 from pathlib import Path
 
+from ..storage import atomic_write_json, read_json
 from ..voice.wake import normalize_speech
+
+log = logging.getLogger(__name__)
 
 WEEKDAYS_AR = {
     "الاتنين": 0, "الاثنين": 0, "الإتنين": 0,
@@ -186,22 +189,20 @@ class Scheduler:
         self._load()
 
     def _load(self) -> None:
-        if not self.path.exists():
+        data = read_json(self.path, default=None)
+        if not isinstance(data, dict):
             return
         try:
-            data = json.loads(self.path.read_text(encoding="utf-8"))
             for raw in data.get("schedules", []):
                 entry = ScheduleEntry(**raw)
                 self.entries[entry.id] = entry
-        except (OSError, ValueError, TypeError):
+        except (TypeError, ValueError) as exc:
+            log.debug("ignoring unreadable schedules in %s: %s", self.path, exc)
             self.entries = {}
 
     def _save(self) -> None:
-        self.path.parent.mkdir(parents=True, exist_ok=True)
         payload = {"schedules": [asdict(e) for e in self.entries.values()]}
-        tmp = self.path.with_suffix(self.path.suffix + ".tmp")
-        tmp.write_text(json.dumps(payload, ensure_ascii=False, indent=1), encoding="utf-8")
-        os.replace(tmp, self.path)
+        atomic_write_json(self.path, payload)
 
     def add(self, name: str, schedule_text: str, command: str, now: datetime | None = None) -> ScheduleEntry:
         now = now or datetime.now()
@@ -236,7 +237,7 @@ class Scheduler:
         self._save()
         return True
 
-    def due(self, now_ms: int | None = None) -> list[ScheduleEntry]:  # type: ignore[valid-type]
+    def due(self, now_ms: int | None = None) -> builtins.list[ScheduleEntry]:
         now_ms = int(time.time() * 1000) if now_ms is None else now_ms
         return [e for e in self.list() if e.enabled and e.next_run_ms <= now_ms]
 

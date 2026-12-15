@@ -19,19 +19,22 @@ PLANNING = "planning"
 STEP = "step"
 PAUSED_STEER = "paused_steer"
 PAUSED_YIELD = "paused_yield"
+PAUSED_HANDOFF = "paused_handoff"
 GHOST_REVIEW = "ghost_review"
 DONE = "done"
 ABORTED = "aborted"
 
-ACTIVE = frozenset({PLANNING, STEP, PAUSED_STEER, PAUSED_YIELD, GHOST_REVIEW})
+ACTIVE = frozenset({PLANNING, STEP, PAUSED_STEER, PAUSED_YIELD, PAUSED_HANDOFF, GHOST_REVIEW})
 
 TRANSITIONS: dict[str, frozenset[str]] = {
     IDLE: frozenset({PLANNING}),
-    PLANNING: frozenset({STEP, DONE, ABORTED}),
-    STEP: frozenset({STEP, DONE, PAUSED_STEER, PAUSED_YIELD, GHOST_REVIEW, ABORTED}),
+    PLANNING: frozenset({STEP, DONE, PAUSED_HANDOFF, ABORTED}),
+    STEP: frozenset({STEP, DONE, PAUSED_STEER, PAUSED_YIELD, PAUSED_HANDOFF, GHOST_REVIEW, ABORTED}),
     GHOST_REVIEW: frozenset({STEP, PAUSED_STEER, ABORTED}),
     PAUSED_STEER: frozenset({PLANNING, STEP, ABORTED}),
-    PAUSED_YIELD: frozenset({PLANNING, STEP, PAUSED_STEER, ABORTED}),
+    PAUSED_YIELD: frozenset({PLANNING, STEP, PAUSED_STEER, PAUSED_HANDOFF, ABORTED}),
+    # A human handoff is never auto-resolved: only the user hands back.
+    PAUSED_HANDOFF: frozenset({PLANNING, STEP, ABORTED}),
     DONE: frozenset({PLANNING}),
     ABORTED: frozenset({PLANNING}),
 }
@@ -185,6 +188,22 @@ class AgentFSM:
         if run.state != PAUSED_YIELD:
             raise InvalidTransition("not paused by a human yield")
         return self._go(PLANNING, "human stood down")
+
+    # ── explicit human handoff (login / 2FA / CAPTCHA) ────────────────────
+    def hand_off(self, reason: str = "login_required") -> AgentRun:
+        """Stop at a human-only gate. Rody never solves CAPTCHAs, 2FA or passkeys."""
+        run = self._require()
+        if run.state not in {STEP, PLANNING, PAUSED_YIELD}:
+            raise InvalidTransition(f"cannot hand off from {run.state}")
+        run.yields.append({"reason": reason, "displacement_px": 0.0, "at_ms": int(time.time() * 1000)})
+        return self._go(PAUSED_HANDOFF, reason)
+
+    def hand_back(self) -> AgentRun:
+        """The user finished the manual step and gave control back."""
+        run = self._require()
+        if run.state != PAUSED_HANDOFF:
+            raise InvalidTransition("nothing is waiting for a hand back")
+        return self._go(PLANNING, "human handed back")
 
     # ── ghost rehearsal ────────────────────────────────────────────────────
     def ghost_review(self) -> AgentRun:

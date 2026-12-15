@@ -8,12 +8,13 @@ TTS tier, so the same personality sounds the same offline and online.
 
 from __future__ import annotations
 
-import json
-import os
 import re
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
+
+from .i18n import normalize_speech_language
+from .storage import atomic_write_json, read_json
 
 ID_RE = re.compile(r"^[a-z][a-z0-9_-]{1,30}$")
 COLORS = ("#38e1ff", "#ffb45c", "#c084fc", "#7ef2a8", "#ff7a90", "#f4e285")
@@ -42,6 +43,31 @@ class Persona:
 
     def as_dict(self) -> dict[str, Any]:
         return asdict(self)
+
+    def speech_prompt(self, speech_language: str = "en") -> str:
+        """Compose the persona prompt with the live reply-language direction.
+
+        The persona's own personality stays identical; only the language
+        instruction changes, so switching `speech_language` never rewrites the
+        twin or the crew.
+        """
+        language = normalize_speech_language(speech_language)
+        if language == "ar-EG":
+            direction = (
+                "Reply in warm, witty Egyptian Arabic. Use short spoken sentences. "
+                "Code-switch to English only for product names and commands."
+            )
+        elif language == "auto":
+            direction = (
+                "Reply in the same language the user just wrote or spoke. "
+                "If it is Arabic, use natural Egyptian Arabic."
+            )
+        else:
+            direction = (
+                "Reply in natural, conversational English. Use short spoken sentences. "
+                "Only switch to Arabic if the user explicitly asks."
+            )
+        return f"{self.personality_prompt}\nLanguage direction: {direction}"
 
 
 DEFAULT_PERSONAS: tuple[Persona, ...] = (
@@ -106,14 +132,15 @@ class PersonaRegistry:
         self._load()
 
     def _load(self) -> None:
-        if self.path and self.path.exists():
-            try:
-                data = json.loads(self.path.read_text(encoding="utf-8"))
-                for raw in data.get("personas", []):
-                    persona = _persona_from(raw)
-                    self._personas[persona.id] = persona
-            except (OSError, ValueError, TypeError):
-                self._personas = {}
+        if self.path:
+            data = read_json(self.path, default=None)
+            if isinstance(data, dict):
+                try:
+                    for raw in data.get("personas", []):
+                        persona = _persona_from(raw)
+                        self._personas[persona.id] = persona
+                except (TypeError, ValueError):
+                    self._personas = {}
         if not self._personas:
             for persona in DEFAULT_PERSONAS:
                 self._personas[persona.id] = Persona(**persona.as_dict())
@@ -121,11 +148,7 @@ class PersonaRegistry:
     def save(self) -> None:
         if not self.path:
             return
-        payload = {"personas": [p.as_dict() for p in self._personas.values()]}
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = self.path.with_suffix(self.path.suffix + ".tmp")
-        tmp.write_text(json.dumps(payload, ensure_ascii=False, indent=1), encoding="utf-8")
-        os.replace(tmp, self.path)
+        atomic_write_json(self.path, {"personas": [p.as_dict() for p in self._personas.values()]})
 
     def list(self) -> list[Persona]:
         return list(self._personas.values())

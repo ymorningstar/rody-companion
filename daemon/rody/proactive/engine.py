@@ -12,6 +12,7 @@ import uuid
 from collections.abc import Callable
 from dataclasses import dataclass
 
+from ..i18n import translate
 from ..listening import ListeningController
 from ..power import PowerController
 
@@ -63,9 +64,11 @@ class ProactiveEngine:
         cooldown_fn: Callable[[], int] | None = None,
         power: PowerController | None = None,
         listening: ListeningController | None = None,
+        language: str = "en",
     ) -> None:
         self.enabled = enabled
         self.dnd = dnd
+        self.language = language
         self.cooldown_min = cooldown_min
         self.cooldown_fn = cooldown_fn
         self.power = power
@@ -98,27 +101,28 @@ class ProactiveEngine:
         if self._suppressed(signal, now_ms):
             return None
 
+        t = lambda key, **params: translate(self.language, key, **params)  # noqa: E731
         candidate: tuple[str, str, str, float] | None = None
         if signal.error_signature and (
             signal.error_age_s >= ERROR_PERSIST_S or signal.error_repeats >= ERROR_REPEATS
         ):
             candidate = (
-                "نفس الخطأ ثابت من شوية",
-                f"شايف «{signal.error_signature[:70]}» متكرر. تحب أبصلك عليه؟",
+                t("nudge.repeated_error.title"),
+                t("nudge.repeated_error.body", fingerprint=signal.error_signature[:70]),
                 "repeated_error",
                 0.72,
             )
         elif signal.idle_s >= IDLE_BREAK_S:
             candidate = (
-                "خدت وقت طويل في الشغل",
-                "بقالك ساعة وربع على نفس الحال. تحب نعمل break قصير؟",
+                t("nudge.idle_break.title"),
+                t("nudge.idle_break.body"),
                 "idle_break",
                 0.61,
             )
         elif signal.focus_s >= FOCUS_SHIFT_S and signal.focus_app:
             candidate = (
-                "قلبت بين حاجات كتير",
-                f"قاعد على {signal.focus_app} من ٢٥ دقيقة. تحب ألخصلك اللي حصل؟",
+                t("nudge.focus_shift.title"),
+                t("nudge.focus_shift.body", app=signal.focus_app),
                 "focus_shift",
                 0.55,
             )

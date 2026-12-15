@@ -33,6 +33,11 @@ voice = [
   "sounddevice>=0.4",
   "onnxruntime>=1.17",
   "openwakeword>=0.6",
+  "miniaudio>=1.59",
+]
+# Optional isolated browser for long web tasks (never the user's profile).
+web = [
+  "playwright>=1.45",
 ]
 vision = [
   "pillow>=10",
