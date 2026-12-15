@@ -1,0 +1,221 @@
+[
+  {
+    "name": "hello",
+    "envelope": {
+      "v": 1,
+      "ts": 1765900000000,
+      "type": "hello",
+      "payload": {
+        "token": "local-token",
+        "protocol": 1,
+        "client": "rody-shell",
+        "version": "0.1.0"
+      }
+    }
+  },
+  {
+    "name": "hello.ack",
+    "envelope": {
+      "v": 1,
+      "ts": 1765900000001,
+      "type": "hello.ack",
+      "payload": {
+        "ok": true,
+        "protocol": 1,
+        "session": "s-7f3a",
+        "roles": ["chat", "vision", "planner"]
+      }
+    }
+  },
+  {
+    "name": "event.orb listening",
+    "envelope": {
+      "v": 1,
+      "ts": 1765900000100,
+      "type": "event.orb",
+      "payload": { "state": "listening", "note": "push-to-talk" }
+    }
+  },
+  {
+    "name": "event.orb speaking without note",
+    "envelope": {
+      "v": 1,
+      "ts": 1765900000200,
+      "type": "event.orb",
+      "payload": { "state": "speaking" }
+    }
+  },
+  {
+    "name": "event.transcript final arabic",
+    "envelope": {
+      "v": 1,
+      "ts": 1765900000300,
+      "type": "event.transcript",
+      "payload": {
+        "text": "يا رودي افتحلي جوجل واكتب البحث عن أسعار الذهب",
+        "lang": "ar-EG",
+        "final": true,
+        "confidence": 0.94
+      }
+    }
+  },
+  {
+    "name": "event.transcript partial english",
+    "envelope": {
+      "v": 1,
+      "ts": 1765900000310,
+      "type": "event.transcript",
+      "payload": {
+        "text": "open the",
+        "lang": "en",
+        "final": false,
+        "confidence": 0.41
+      }
+    }
+  },
+  {
+    "name": "event.speech chunk",
+    "envelope": {
+      "v": 1,
+      "ts": 1765900000400,
+      "type": "event.speech",
+      "payload": {
+        "phase": "chunk",
+        "text": "تمام يا يوسف",
+        "lang": "ar-EG",
+        "tier": "streaming",
+        "chunk_index": 0
+      }
+    }
+  },
+  {
+    "name": "event.speech interrupted",
+    "envelope": {
+      "v": 1,
+      "ts": 1765900000450,
+      "type": "event.speech",
+      "payload": {
+        "phase": "interrupted",
+        "text": "",
+        "lang": "ar-EG",
+        "chunk_index": 1
+      }
+    }
+  },
+  {
+    "name": "event.step running yellow",
+    "envelope": {
+      "v": 1,
+      "ts": 1765900000500,
+      "type": "event.step",
+      "payload": {
+        "run_id": "run-2026-12-15-01",
+        "index": 2,
+        "total": 5,
+        "action": "type",
+        "rationale": "كتابة الاستعلام في مربع البحث",
+        "risk": "yellow",
+        "status": "running",
+        "mark": 12
+      }
+    }
+  },
+  {
+    "name": "event.step failed red",
+    "envelope": {
+      "v": 1,
+      "ts": 1765900000550,
+      "type": "event.step",
+      "payload": {
+        "run_id": "run-2026-12-15-01",
+        "index": 4,
+        "total": 5,
+        "action": "click",
+        "rationale": "تأكيد الدفع",
+        "risk": "red",
+        "status": "failed",
+        "error": "user aborted",
+        "mark": 7
+      }
+    }
+  },
+  {
+    "name": "event.spotlight",
+    "envelope": {
+      "v": 1,
+      "ts": 1765900000600,
+      "type": "event.spotlight",
+      "payload": {
+        "marks": [
+          { "id": 12, "rect": { "x": 412.0, "y": 208.0, "w": 320.0, "h": 44.0 }, "label": "Search", "role": "edit" },
+          { "id": 13, "rect": { "x": 412.0, "y": 268.0, "w": 120.0, "h": 36.0 }, "label": "Google Search", "role": "button" }
+        ],
+        "ttl_ms": 4000,
+        "frame_seq": 18,
+        "origin": [0.0, 0.0]
+      }
+    }
+  },
+  {
+    "name": "event.proactive",
+    "envelope": {
+      "v": 1,
+      "ts": 1765900000700,
+      "type": "event.proactive",
+      "payload": {
+        "nudge_id": "nudge-88",
+        "title": "نفس الخطأ اتكرر ٣ مرات",
+        "body": "يظهر أن CORS ممنوع في طلبات الـ API. أحلل السبب؟",
+        "source": "repeated_error",
+        "confidence": 0.71
+      }
+    }
+  },
+  {
+    "name": "request chat.send",
+    "envelope": {
+      "v": 1,
+      "id": "req-1",
+      "ts": 1765900000800,
+      "type": "request",
+      "payload": {
+        "method": "chat.send",
+        "params": {
+          "text": "اشرحلي الفرق بين Bitcask و LSM",
+          "lang": "ar-EG"
+        }
+      }
+    }
+  },
+  {
+    "name": "result ok",
+    "envelope": {
+      "v": 1,
+      "id": "req-1",
+      "ts": 1765900000900,
+      "type": "result",
+      "payload": {
+        "ok": true,
+        "payload": { "text": "Bitcask بيستخدم hash index…", "provider": "pollinations" }
+      }
+    }
+  },
+  {
+    "name": "error unauthorized",
+    "envelope": {
+      "v": 1,
+      "ts": 1765900000950,
+      "type": "error",
+      "payload": { "code": 4401, "message": "bad bus token" }
+    }
+  },
+  {
+    "name": "ping",
+    "envelope": {
+      "v": 1,
+      "ts": 1765900001000,
+      "type": "ping",
+      "payload": { "uptime_ms": 52300 }
+    }
+  }
+]
