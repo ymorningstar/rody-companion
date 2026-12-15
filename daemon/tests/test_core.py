@@ -7,6 +7,7 @@ from pathlib import Path
 import pytest
 
 from conftest import EXAMPLES
+from rody import bus
 from rody.bus import BusAuth, Envelope, MESSAGE_TYPES, orb, speech, step
 from rody.config import Settings
 from rody.errors import AuthError, ConfigError, ProtocolError, VaultTampered
@@ -46,6 +47,17 @@ def test_bus_builders_shape():
     assert st.payload["mark"] == 4
     sp = speech("chunk", "مرحبا", "ar-EG", tier="online", persona="rody")
     assert sp.payload["persona"] == "rody"
+
+
+def test_bus_annotate_builder_and_validation():
+    env = bus.annotate([{"shape": "arrow", "from": {"x": 1, "y": 2}, "to": {"x": 3, "y": 4}}], ttl_ms=1000)
+    assert env.kind == "event.annotate"
+    assert env.payload["annotations"][0]["ttl_ms"] == 1000
+    assert Envelope.from_json(env.encode()).payload["annotations"][0]["shape"] == "arrow"
+    with pytest.raises(ProtocolError):
+        bus.annotate([])
+    with pytest.raises(ProtocolError):
+        bus.annotate([{"shape": "laser"}])
 
 
 def test_bus_auth_is_constant_time_and_rejects_empty():

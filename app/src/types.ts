@@ -55,6 +55,26 @@ export interface Persona {
   voice?: Record<string, Record<string, unknown>>;
 }
 
+export type AnnotationShape = "arrow" | "circle" | "underline" | "box" | "freehand" | "callout";
+
+export interface Annotation {
+  id?: string;
+  shape: AnnotationShape;
+  color?: string;
+  animate_draw_ms?: number;
+  ttl_ms?: number;
+  expires_at?: number;
+  from?: { x: number; y: number };
+  to?: { x: number; y: number };
+  center?: { x: number; y: number };
+  r?: number;
+  rect?: Rect;
+  points?: Array<{ x: number; y: number }>;
+  pos?: { x: number; y: number };
+  text?: string;
+  step_num?: number;
+}
+
 export interface CardAction {
   id: string;
   label: string;
@@ -95,6 +115,7 @@ export interface RodyState {
   transcript: string;
   steps: StepEvent[];
   marks: Mark[];
+  annotations: Annotation[];
   cards: HudCard[];
   council: CouncilTurn[];
   councilActive: boolean;

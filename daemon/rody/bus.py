@@ -26,6 +26,7 @@ TTS_TIERS = frozenset({"cloning", "streaming", "online"})
 POWER_STATES = frozenset({"active", "hibernate", "full_pause"})
 COUNCIL_PHASES = frozenset({"start", "turn", "interrupted", "end"})
 SCRIPT_STATUSES = frozenset({"queued", "running", "done", "failed", "killed", "timeout"})
+ANNOTATION_SHAPES = frozenset({"arrow", "circle", "underline", "box", "freehand", "callout"})
 
 MESSAGE_TYPES = frozenset(
     {
@@ -44,6 +45,7 @@ MESSAGE_TYPES = frozenset(
         "event.script",
         "event.skill",
         "event.memory",
+        "event.annotate",
         "request",
         "result",
         "error",
@@ -147,6 +149,20 @@ class Envelope:
         elif t == "event.script":
             if p.get("status") not in SCRIPT_STATUSES:
                 raise ProtocolError(f"bad script status {p.get('status')!r}")
+        elif t == "event.annotate":
+            annotations = p.get("annotations")
+            if not isinstance(annotations, list):
+                raise ProtocolError("annotations must be a list")
+            for item in annotations:
+                if not isinstance(item, dict) or item.get("shape") not in ANNOTATION_SHAPES:
+                    raise ProtocolError(f"bad annotation {item!r}")
+        elif t == "event.annotate":
+            annotations = p.get("annotations")
+            if not isinstance(annotations, list):
+                raise ProtocolError("annotations must be a list")
+            for item in annotations:
+                if not isinstance(item, dict) or item.get("shape") not in ANNOTATION_SHAPES:
+                    raise ProtocolError(f"bad annotation {item!r}")
         elif t == "hello":
             if p.get("protocol") != PROTOCOL_VERSION:
                 raise ProtocolError("hello protocol mismatch")
@@ -341,6 +357,35 @@ def skill(slug: str, name: str, status: str, path: str = "", steps: int = 0) -> 
 
 def memory(op: str, count: int = 0, text: str = "") -> Envelope:
     return Envelope("event.memory", {"op": op, "count": count, "text": text})
+
+
+def annotate(annotations: list[dict[str, Any]], *, clear: bool = False, sticky: bool = False, ttl_ms: int | None = 6000, color: str = "#38e1ff") -> Envelope:
+    """Screen whiteboard batch. Every primitive is normalized/physical pixels."""
+    prepared = []
+    for item in annotations:
+        if not isinstance(item, dict):
+            continue
+        shape = item.get("shape", "")
+        if shape not in ANNOTATION_SHAPES:
+            raise ProtocolError(f"unknown annotation shape {shape!r}")
+        entry = {"shape": shape, "color": item.get("color", color),
+                 "animate_draw_ms": int(item.get("animate_draw_ms", 450))}
+        ttl = item.get("ttl_ms", ttl_ms)
+        if ttl is not None:
+            entry["ttl_ms"] = int(ttl)
+        for key in ("from", "to", "center", "rect", "pos", "points"):
+            if key in item:
+                entry[key] = item[key]
+        if "r" in item:
+            entry["r"] = float(item["r"])
+        if "text" in item:
+            entry["text"] = str(item["text"])
+        if "step_num" in item:
+            entry["step_num"] = int(item["step_num"])
+        prepared.append(entry)
+    if not prepared and not clear:
+        raise ProtocolError("annotate needs at least one shape or clear=true")
+    return Envelope("event.annotate", {"annotations": prepared, "clear": clear, "sticky": sticky})
 
 
 def request(method: str, params: dict[str, Any] | None = None, id: str | None = None) -> Envelope:

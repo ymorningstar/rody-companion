@@ -368,6 +368,70 @@
     }
   },
   {
+    "name": "event.annotate whiteboard",
+    "envelope": {
+      "v": 1,
+      "ts": 1765900000790,
+      "type": "event.annotate",
+      "payload": {
+        "annotations": [
+          {
+            "shape": "arrow",
+            "from": {
+              "x": 640.0,
+              "y": 420.0
+            },
+            "to": {
+              "x": 420.0,
+              "y": 208.0
+            },
+            "color": "#38e1ff",
+            "animate_draw_ms": 420,
+            "ttl_ms": 6000
+          },
+          {
+            "shape": "circle",
+            "center": {
+              "x": 520.0,
+              "y": 230.0
+            },
+            "r": 46.0,
+            "color": "#ffb45c",
+            "animate_draw_ms": 500,
+            "ttl_ms": 6000
+          },
+          {
+            "shape": "callout",
+            "pos": {
+              "x": 430.0,
+              "y": 150.0
+            },
+            "text": "ده مربع البحث — اكتب فيه",
+            "step_num": 2,
+            "color": "#7ef2a8",
+            "ttl_ms": 6000
+          },
+          {
+            "shape": "freehand",
+            "points": [
+              {
+                "x": 1.0,
+                "y": 2.0
+              },
+              {
+                "x": 4.0,
+                "y": 5.0
+              }
+            ],
+            "color": "#38e1ff"
+          }
+        ],
+        "clear": false,
+        "sticky": false
+      }
+    }
+  },
+  {
     "name": "ping",
     "envelope": {
       "v": 1,

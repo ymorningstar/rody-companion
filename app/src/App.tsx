@@ -9,6 +9,7 @@ import {
   PowerMenu,
   Spotlight,
   StepStrip,
+  Whiteboard,
 } from "./components";
 import type {
   CardAction,
@@ -29,6 +30,7 @@ export const initial: RodyState = {
   transcript: "",
   steps: [],
   marks: [],
+  annotations: [],
   cards: [],
   council: [],
   councilActive: false,
@@ -55,6 +57,8 @@ export type Action =
   | { type: "snapshot"; payload: Record<string, unknown> }
   | { type: "event"; msg: Envelope }
   | { type: "dismiss"; id: string }
+  | { type: "prune"; now: number }
+  | { type: "clear_annotations" }
   | { type: "local"; text: string };
 
 export function reducer(state: RodyState, action: Action): RodyState {
@@ -77,6 +81,10 @@ export function reducer(state: RodyState, action: Action): RodyState {
     }
     case "dismiss":
       return { ...state, cards: state.cards.filter((card) => card.id !== action.id) };
+    case "prune":
+      return { ...state, annotations: state.annotations.filter((item) => !item.expires_at || item.expires_at > action.now) };
+    case "clear_annotations":
+      return { ...state, annotations: [] };
     case "local":
       return { ...state, log: log(state.log, "local", action.text) };
     case "event":
@@ -138,6 +146,17 @@ function applyEvent(state: RodyState, msg: Envelope): RodyState {
     }
     case "event.spotlight":
       return { ...state, marks: (p["marks"] as RodyState["marks"]) ?? [] };
+    case "event.annotate": {
+      const clear = Boolean(p["clear"]);
+      const sticky = Boolean(p["sticky"]);
+      const incoming = ((p["annotations"] as RodyState["annotations"]) ?? []).map((item, index) => ({
+        ...item,
+        id: item.id ?? `ann-${msg.ts}-${index}`,
+        expires_at: sticky ? undefined : msg.ts + (item.ttl_ms ?? 6000),
+      }));
+      const base = clear ? [] : state.annotations;
+      return { ...state, annotations: [...base, ...incoming].slice(-200) };
+    }
     case "event.proactive": {
       const card: HudCard = {
         id: String(p["nudge_id"] ?? `nudge-${msg.ts}`),
@@ -250,6 +269,8 @@ export default function App({ socketFactory }: { socketFactory?: SocketFactory }
   const [state, dispatch] = useReducer(reducer, initial);
   const [menu, setMenu] = useState(false);
   const [steering, setSteering] = useState<string | null>(null);
+  const [drawing, setDrawing] = useState(false);
+  const [stroke, setStroke] = useState<Array<{ x: number; y: number }>>([]);
   const [doctor, setDoctor] = useState<Record<string, unknown> | null>(null);
   const [config, setConfig] = useState<Record<string, unknown>>({});
   const [personas, setPersonas] = useState<Persona[]>([]);
@@ -298,6 +319,23 @@ export default function App({ socketFactory }: { socketFactory?: SocketFactory }
     });
     return () => bus.close();
   }, [socketFactory]);
+
+  useEffect(() => {
+    const timer = window.setInterval(() => dispatch({ type: "prune", now: Date.now() }), 1000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.ctrlKey && event.shiftKey && event.key.toLowerCase() === "d") {
+        event.preventDefault();
+        setDrawing((value) => !value);
+        setStroke([]);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
 
   useEffect(() => {
     const tauri = (window as unknown as { __TAURI__?: { core?: { invoke?: (cmd: string, args: unknown) => Promise<unknown> } } }).__TAURI__;
@@ -381,7 +419,48 @@ export default function App({ socketFactory }: { socketFactory?: SocketFactory }
   if (mode === "overlay") {
     return (
       <div className={`overlay power-${state.power} ${state.connected ? "" : "disconnected"}`} data-testid="overlay">
+        <Whiteboard annotations={state.annotations} />
         <Spotlight marks={state.marks} ghost={state.orb === "acting"} />
+        {drawing && (
+          <svg
+            className="draw-layer"
+            aria-label="Draw to ask"
+            onPointerDown={(event) => setStroke([{ x: event.clientX, y: event.clientY }])}
+            onPointerMove={(event) => {
+              if (event.buttons === 1 && stroke.length > 0) {
+                setStroke((points) => [...points, { x: event.clientX, y: event.clientY }]);
+              }
+            }}
+            onPointerUp={() => {
+              if (stroke.length >= 3) {
+                const xs = stroke.map((point) => point.x);
+                const ys = stroke.map((point) => point.y);
+                const width = window.innerWidth || 1;
+                const height = window.innerHeight || 1;
+                const bbox = [
+                  Math.min(...xs) / width,
+                  Math.min(...ys) / height,
+                  (Math.max(...xs) - Math.min(...xs)) / width,
+                  (Math.max(...ys) - Math.min(...ys)) / height,
+                ];
+                void send("vision.region", {
+                  question: "إيه ده؟",
+                  points: stroke.map((point) => ({ x: point.x / width, y: point.y / height })),
+                  bbox,
+                })
+                  .then(() => dispatch({ type: "local", text: "draw-to-ask: بعت التحديد للدمون" }))
+                  .catch((error) => dispatch({ type: "local", text: `draw-to-ask: ${String(error)}` }));
+              }
+              setStroke([]);
+              setDrawing(false);
+            }}
+          >
+            {stroke.length > 1 && (
+              <path d={stroke.map((point, index) => `${index === 0 ? "M" : "L"}${point.x} ${point.y}`).join(" ")} className="draw-stroke" />
+            )}
+          </svg>
+        )}
+        {drawing && <div className="draw-hint">ارسم دايرة حوالين اللي محتاجه · Ctrl+Shift+D للخروج</div>}
         <div className="orb-dock">
           <PowerMenu
             open={menu}
@@ -392,6 +471,9 @@ export default function App({ socketFactory }: { socketFactory?: SocketFactory }
             onListening={(modeValue) => send("listening.set", { mode: modeValue }).catch(report)}
             onSnooze={(minutes) => send("listening.snooze", { minutes }).catch(report)}
           />
+          <button type="button" className="board-button" aria-label="اسأل بالرسم" onClick={() => setDrawing((value) => !value)}>
+            ✎
+          </button>
           <Orb
             state={state.orb}
             size={Number(config["orb_size"] ?? 60)}

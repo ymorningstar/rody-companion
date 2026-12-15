@@ -39,6 +39,7 @@ from .skills_forge import load as load_skill
 from .proactive.engine import ProactiveEngine, Signal
 from .vision.blindfold import Blindfold
 from .vision.marks import Mark
+from .vision.region import RegionRequest
 from .vision.observer import ScreenObserver
 
 CLOSE_MALFORMED = bus.CLOSE_MALFORMED
@@ -310,6 +311,23 @@ class RodySession:
             self.emit(bus.proactive(nudge.nudge_id, nudge.title, nudge.body, nudge.source, nudge.confidence))
             return {"nudge": nudge.as_event()}
         return {"nudge": None}
+
+    async def _m_annotate_screen(self, params: dict[str, Any]) -> dict[str, Any]:
+        env = bus.annotate(
+            list(params.get("annotations") or []),
+            clear=bool(params.get("clear", False)),
+            sticky=bool(params.get("sticky", False)),
+            ttl_ms=params.get("ttl_ms", 6000),
+            color=str(params.get("color", "#38e1ff")),
+        )
+        self.emit(env)
+        return {"count": len(env.payload["annotations"]), "clear": env.payload["clear"]}
+
+    async def _m_vision_region(self, params: dict[str, Any]) -> dict[str, Any]:
+        request = RegionRequest.parse(params)
+        prompt = request.prompt()
+        self.history.record("task", "draw-to-ask", body=prompt[:400], status="pending", meta={"bbox": list(request.bbox)})
+        return {**request.snapshot(), "prompt": prompt}
 
     async def _m_personas_list(self, _params: dict[str, Any]) -> dict[str, Any]:
         return {"personas": [p.as_dict() for p in self.registry.list()]}

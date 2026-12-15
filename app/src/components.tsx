@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import type { CardAction, CouncilTurn, HudCard, Mark, OrbState, Persona, PowerState, StepEvent } from "./types";
+import type { Annotation, CardAction, CouncilTurn, HudCard, Mark, OrbState, Persona, PowerState, StepEvent } from "./types";
 
 const STATE_LABEL: Record<OrbState, string> = {
   dormant: "ساكن · dormant",
@@ -373,5 +373,69 @@ export function PersonaStudio({
         <button type="submit">ضيف للطاقم</button>
       </form>
     </div>
+  );
+}
+
+
+function arrowHead(from: { x: number; y: number }, to: { x: number; y: number }, size = 14): string {
+  const angle = Math.atan2(to.y - from.y, to.x - from.x);
+  const left = `${to.x - size * Math.cos(angle - 0.45)},${to.y - size * Math.sin(angle - 0.45)}`;
+  const right = `${to.x - size * Math.cos(angle + 0.45)},${to.y - size * Math.sin(angle + 0.45)}`;
+  return `${to.x},${to.y} ${left} ${right}`;
+}
+
+/** Two-way screen whiteboard: arrows, circles, boxes, freehand and callouts. */
+export function Whiteboard({ annotations }: { annotations: Annotation[] }) {
+  if (annotations.length === 0) return null;
+  return (
+    <svg className="whiteboard" aria-label="Rody whiteboard">
+      {annotations.map((item, index) => {
+        const color = item.color ?? "#38e1ff";
+        const style = { animationDuration: `${item.animate_draw_ms ?? 450}ms` } as const;
+        const key = item.id ?? `${item.shape}-${index}`;
+        if (item.shape === "arrow" && item.from && item.to) {
+          return (
+            <g key={key} data-shape="arrow">
+              <line x1={item.from.x} y1={item.from.y} x2={item.to.x} y2={item.to.y} pathLength={1} className="wb-draw" style={{ ...style, stroke: color }} />
+              <polygon points={arrowHead(item.from, item.to)} style={{ fill: color }} />
+            </g>
+          );
+        }
+        if (item.shape === "circle" && item.center) {
+          return (
+            <circle key={key} data-shape="circle" cx={item.center.x} cy={item.center.y} r={item.r ?? 40} pathLength={1} className="wb-draw" style={{ ...style, stroke: color }} />
+          );
+        }
+        if (item.shape === "underline" && item.from && item.to) {
+          return <line key={key} data-shape="underline" x1={item.from.x} y1={item.from.y} x2={item.to.x} y2={item.to.y} pathLength={1} className="wb-draw wb-underline" style={{ ...style, stroke: color }} />;
+        }
+        if (item.shape === "box" && item.rect) {
+          return <rect key={key} data-shape="box" x={item.rect.x} y={item.rect.y} width={item.rect.w} height={item.rect.h} rx={8} pathLength={1} className="wb-draw" style={{ ...style, stroke: color }} />;
+        }
+        if (item.shape === "freehand" && item.points && item.points.length > 1) {
+          const d = item.points.map((point, pointIndex) => `${pointIndex === 0 ? "M" : "L"}${point.x} ${point.y}`).join(" ");
+          return <path key={key} data-shape="freehand" d={d} pathLength={1} fill="none" className="wb-draw" style={{ ...style, stroke: color }} />;
+        }
+        if (item.shape === "callout" && item.pos) {
+          const text = item.text ?? "";
+          const width = Math.min(360, Math.max(120, text.length * 8 + (item.step_num ? 46 : 24)));
+          return (
+            <g key={key} data-shape="callout" transform={`translate(${item.pos.x}, ${item.pos.y})`}>
+              <rect className="wb-callout-bg" width={width} height={34} rx={10} style={{ stroke: color }} />
+              {item.step_num !== undefined && (
+                <g>
+                  <circle cx={16} cy={17} r={9} style={{ fill: color }} />
+                  <text x={16} y={21} textAnchor="middle" className="wb-step-num">{item.step_num}</text>
+                </g>
+              )}
+              <text x={item.step_num ? 32 : 12} y={22} className="wb-callout-text" style={{ fill: color }}>
+                {text}
+              </text>
+            </g>
+          );
+        }
+        return null;
+      })}
+    </svg>
   );
 }

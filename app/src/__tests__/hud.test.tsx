@@ -11,6 +11,7 @@ import {
   PowerMenu,
   Spotlight,
   StepStrip,
+  Whiteboard,
 } from "../components";
 import type { Envelope, HudCard, Mark, StepEvent } from "../types";
 
@@ -261,5 +262,65 @@ describe("reducer", () => {
     const id = state.cards[0].id;
     state = reducer(state, { type: "dismiss", id });
     expect(state.cards.some((card) => card.id === id)).toBe(false);
+  });
+});
+
+
+describe("Whiteboard", () => {
+  it("renders every primitive with the animated stroke class", () => {
+    const { container } = render(
+      <Whiteboard
+        annotations={[
+          { shape: "arrow", from: { x: 600, y: 400 }, to: { x: 420, y: 210 }, color: "#38e1ff", animate_draw_ms: 300 },
+          { shape: "circle", center: { x: 500, y: 220 }, r: 44, color: "#ffb45c" },
+          { shape: "underline", from: { x: 100, y: 300 }, to: { x: 260, y: 300 } },
+          { shape: "box", rect: { x: 20, y: 20, w: 120, h: 60 } },
+          { shape: "freehand", points: [{ x: 1, y: 2 }, { x: 40, y: 50 }, { x: 90, y: 20 }] },
+          { shape: "callout", pos: { x: 430, y: 150 }, text: "ده مربع البحث", step_num: 2, color: "#7ef2a8" },
+        ]}
+      />,
+    );
+    expect(container.querySelectorAll('[data-shape="arrow"]')).toHaveLength(1);
+    expect(container.querySelectorAll('[data-shape="circle"]')).toHaveLength(1);
+    expect(container.querySelectorAll('[data-shape="box"]')).toHaveLength(1);
+    expect(container.querySelectorAll(".wb-draw").length).toBeGreaterThanOrEqual(5);
+    expect(screen.getByText("ده مربع البحث")).toBeInTheDocument();
+    expect(screen.getByText("2")).toBeInTheDocument();
+    expect(screen.getByLabelText("Rody whiteboard")).toBeInTheDocument();
+  });
+
+  it("renders nothing for an empty board", () => {
+    const { container } = render(<Whiteboard annotations={[]} />);
+    expect(container).toBeEmptyDOMElement();
+  });
+});
+
+describe("whiteboard reducer", () => {
+  it("adds annotate batches, honours clear and expires by ttl", () => {
+    let state = reducer(initial, {
+      type: "event",
+      msg: envelope("event.annotate", {
+        annotations: [
+          { shape: "arrow", from: { x: 1, y: 2 }, to: { x: 3, y: 4 }, ttl_ms: 1000 },
+          { shape: "callout", pos: { x: 5, y: 6 }, text: "بص هنا", ttl_ms: 1000 },
+        ],
+        clear: false,
+        sticky: false,
+      }, 1000),
+    });
+    expect(state.annotations).toHaveLength(2);
+    expect(state.annotations[0].expires_at).toBe(2000);
+    state = reducer(state, { type: "prune", now: 2500 });
+    expect(state.annotations).toHaveLength(0);
+    state = reducer(state, {
+      type: "event",
+      msg: envelope("event.annotate", { annotations: [{ shape: "circle", center: { x: 9, y: 9 }, r: 5 }], sticky: true }, 3000),
+    });
+    expect(state.annotations[0].expires_at).toBeUndefined();
+    state = reducer(state, {
+      type: "event",
+      msg: envelope("event.annotate", { annotations: [], clear: true }, 4000),
+    });
+    expect(state.annotations).toHaveLength(0);
   });
 });

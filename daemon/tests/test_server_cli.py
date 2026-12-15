@@ -238,3 +238,38 @@ async def test_session_rehearsal_and_proactive(tmp_path):
 
     ptt = await s.handle(bus.request("voice.ptt", {"down": True}, id="5"))
     assert any(env.kind == "event.orb" and env.payload["state"] == "listening" for env in ptt)
+
+
+async def test_session_whiteboard_annotate_and_draw_to_ask(tmp_path):
+    s = session(tmp_path)
+    reply = await s.handle(
+        bus.request(
+            "annotate_screen",
+            {
+                "annotations": [
+                    {"shape": "arrow", "from": {"x": 600, "y": 400}, "to": {"x": 420, "y": 210}},
+                    {"shape": "callout", "pos": {"x": 430, "y": 150}, "text": "ده مربع البحث", "step_num": 2},
+                ]
+            },
+            id="1",
+        )
+    )
+    assert reply[0].payload["payload"]["count"] == 2
+    assert any(env.kind == "event.annotate" for env in reply)
+
+    bad = await s.handle(bus.request("annotate_screen", {"annotations": [{"shape": "laser"}]}, id="2"))
+    assert bad[0].kind == "error"
+
+    region = await s.handle(
+        bus.request(
+            "vision.region",
+            {"question": "إيه ده؟", "points": [{"x": 0.2, "y": 0.3}, {"x": 0.5, "y": 0.6}], "bbox": [0.2, 0.3, 0.3, 0.3]},
+            id="3",
+        )
+    )
+    payload = region[0].payload["payload"]
+    assert payload["needs_shell_capture"] is True
+    assert "إيه ده؟" in payload["prompt"]
+
+    invalid = await s.handle(bus.request("vision.region", {"points": [{"x": 0.1, "y": 0.1}]}, id="4"))
+    assert invalid[0].kind == "error"

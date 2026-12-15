@@ -257,6 +257,21 @@ In `ambient`, a **Relevance & Tact Gate** runs locally (fast rules, optionally o
 - **First-run wizard (< 3 min, 4 steps):** language & audio-mode calibration → 64-provider BYOK test → hardware/VRAM profile from `rody doctor` → privacy blindfold, night-shift opt-in and autostart.
 - Autostart writes `HKCU\Software\Microsoft\Windows\CurrentVersion\Run\RodyCompanion` (user scope only). The boot greeting is composed from `(time_of_day, unresolved_tasks, ready_gifts, cron_items, USER_TWIN)`.
 
+## 13.5 Screen whiteboard (two-way annotations)
+
+`event.annotate` carries primitives in physical/DPI-normalised coordinates:
+`arrow` (from→to), `circle` (center+r), `underline`, `box`, `freehand`
+(points[]) and `callout` (pos+text+optional step number), each with a colour,
+an `animate_draw_ms` draw-in duration and a `ttl_ms` or sticky flag. The HUD
+renders them as animated SVG strokes with glowing arrowheads and frosted
+callouts, still click-through and never focus-stealing.
+
+Draw-to-ask (`Ctrl+Shift+D` or the pencil button) turns the overlay into a
+transparent canvas: the user circles whatever is puzzling them, the stroke is
+normalised, and `vision.region` builds the crop prompt for the vision role.
+`annotate_screen` exposes the same whiteboard to the agent, so explanations can
+point at the exact control while speaking.
+
 ## 14. Changelog
 
 - **v3 (this revision, scope locked):** Windows/RTX-4050 hardening (echo guard, VRAM governor, multi-monitor DPI + no-activate overlay, ghost rehearsal, gated clipboard, doctor + micro-cues), three listening modes with ambient tact gate and snooze, first-principles orchestrator with state checkpoints, co-evolution with zero-annoyance backoff, opt-in night-shift gifts and gated self-evolution, validated live config with a 3-minute onboarding wizard and user-scope autostart. No further subsystems will be added.

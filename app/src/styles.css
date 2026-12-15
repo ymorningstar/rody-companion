@@ -894,3 +894,96 @@ pre {
     grid-template-columns: 1fr;
   }
 }
+
+/* ── screen whiteboard ───────────────────────────────────────────────── */
+
+.whiteboard {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  overflow: visible;
+}
+
+.wb-draw {
+  fill: none;
+  stroke-width: 3;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-dasharray: 1;
+  stroke-dashoffset: 1;
+  animation: wbDraw 450ms ease-out forwards;
+  filter: drop-shadow(0 0 5px currentColor);
+}
+
+.wb-underline {
+  stroke-width: 5;
+  opacity: 0.9;
+}
+
+@keyframes wbDraw {
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+.wb-callout-bg {
+  fill: #071019ee;
+  stroke-width: 1;
+  filter: drop-shadow(0 8px 20px #000c);
+}
+
+.wb-callout-text {
+  font-size: 13px;
+  font-weight: 600;
+  unicode-bidi: plaintext;
+}
+
+.wb-step-num {
+  fill: #031019;
+  font-size: 10px;
+  font-weight: 700;
+}
+
+.draw-layer {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: auto;
+  cursor: crosshair;
+  z-index: 30;
+}
+
+.draw-stroke {
+  fill: none;
+  stroke: var(--cyan);
+  stroke-width: 3;
+  stroke-linecap: round;
+  filter: drop-shadow(0 0 8px var(--cyan));
+}
+
+.draw-hint {
+  position: fixed;
+  top: 24px;
+  left: 50%;
+  transform: translateX(-50%);
+  background: #071019ee;
+  border: 1px solid var(--line);
+  padding: 8px 14px;
+  border-radius: 999px;
+  font-size: 12px;
+  color: var(--muted);
+  pointer-events: none;
+  z-index: 31;
+}
+
+.board-button {
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  padding: 0;
+  background: #081322f2;
+  color: var(--cyan);
+}

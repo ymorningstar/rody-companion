@@ -214,6 +214,8 @@ pub struct DefaultBindings {
     /// The only way out of hibernate: deliberately distinct from every other
     /// chord so a half-asleep hand cannot leave it by accident.
     pub wake: Hotkey,
+    /// Draw-to-ask whiteboard mode.
+    pub draw_board: Hotkey,
 }
 
 impl Default for DefaultBindings {
@@ -224,6 +226,7 @@ impl Default for DefaultBindings {
             mute: Hotkey::parse("Ctrl+Shift+M").unwrap(),
             command_bar: Hotkey::parse("Ctrl+Shift+K").unwrap(),
             wake: Hotkey::parse("Ctrl+Alt+R").unwrap(),
+            draw_board: Hotkey::parse("Ctrl+Shift+D").unwrap(),
         }
     }
 }
@@ -235,15 +238,17 @@ pub const HK_ABORT: i32 = 2;
 pub const HK_MUTE: i32 = 3;
 pub const HK_COMMAND_BAR: i32 = 4;
 pub const HK_WAKE: i32 = 5;
+pub const HK_DRAW_BOARD: i32 = 6;
 
 impl DefaultBindings {
-    pub fn as_list(&self) -> [(i32, Hotkey, &'static str); 5] {
+    pub fn as_list(&self) -> [(i32, Hotkey, &'static str); 6] {
         [
             (HK_PUSH_TO_TALK, self.push_to_talk, "push-to-talk"),
             (HK_ABORT, self.abort, "abort-all"),
             (HK_MUTE, self.mute, "mute"),
             (HK_COMMAND_BAR, self.command_bar, "command-bar"),
             (HK_WAKE, self.wake, "wake-from-hibernate"),
+            (HK_DRAW_BOARD, self.draw_board, "draw-board"),
         ]
     }
 }
@@ -325,6 +330,7 @@ mod tests {
         }
         assert_eq!(b.abort.canonical(), "Ctrl+Shift+X");
         assert_eq!(b.wake.canonical(), "Ctrl+Alt+R");
+        assert_eq!(b.draw_board.canonical(), "Ctrl+Shift+D");
         // The wake chord must not collide with any other binding.
         assert_ne!(b.wake, b.push_to_talk);
         assert_ne!(b.wake, b.abort);

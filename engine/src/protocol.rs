@@ -6,7 +6,7 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::geometry::Rect;
+use crate::geometry::{Point, Rect};
 use crate::orb::OrbState;
 
 /// Envelope version. Peers refuse differing versions at `hello`.
@@ -92,6 +92,9 @@ pub enum Message {
     /// Memory write/forget/incognito activity.
     #[serde(rename = "event.memory")]
     Memory(MemoryEvent),
+    /// Live screen whiteboard primitives.
+    #[serde(rename = "event.annotate")]
+    Annotate(AnnotateEvent),
     /// Shell → daemon: invoke a method.
     #[serde(rename = "request")]
     Request(Request),
@@ -124,6 +127,7 @@ impl Message {
             Message::Script(_) => "event.script",
             Message::Skill(_) => "event.skill",
             Message::Memory(_) => "event.memory",
+            Message::Annotate(_) => "event.annotate",
             Message::Request(_) => "request",
             Message::Result(_) => "result",
             Message::Error(_) => "error",
@@ -386,6 +390,55 @@ pub struct MemoryEvent {
     pub text: String,
 }
 
+/// One whiteboard primitive. `shape` selects which fields matter:
+/// `arrow`/`underline` use from+to, `circle` uses center+r, `box` uses rect,
+/// `freehand` uses points, `callout` uses pos+text (and optional step_num).
+fn is_zero(value: &u32) -> bool {
+    *value == 0
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Annotation {
+    pub shape: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<String>,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub animate_draw_ms: u32,
+    /// None = sticky until dismissed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ttl_ms: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from: Option<Point>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub to: Option<Point>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub center: Option<Point>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub r: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rect: Option<Rect>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub points: Vec<Point>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pos: Option<Point>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub step_num: Option<u32>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AnnotateEvent {
+    #[serde(default)]
+    pub annotations: Vec<Annotation>,
+    /// Wipe the board before drawing this batch.
+    #[serde(default)]
+    pub clear: bool,
+    /// Keep the board until an explicit clear/dismiss.
+    #[serde(default)]
+    pub sticky: bool,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Request {
     pub method: String,
@@ -439,7 +492,7 @@ mod tests {
             seen.insert(envelope.msg.type_name());
         }
         // The corpus covers every message kind.
-        assert_eq!(seen.len(), 19, "all 19 message types covered: {seen:?}");
+        assert_eq!(seen.len(), 20, "all 20 message types covered: {seen:?}");
     }
 
     #[test]
