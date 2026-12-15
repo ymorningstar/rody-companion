@@ -93,7 +93,7 @@ describe("StepStrip", () => {
     );
     expect(screen.getByText(/خطوة 2\/3/)).toBeInTheDocument();
     expect(screen.getByText("type")).toBeInTheDocument();
-    expect(screen.getByText(/mark #4/)).toBeInTheDocument();
+    expect(screen.getByText(/العنصر 4/)).toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: /pause/i }));
     await userEvent.click(screen.getByRole("button", { name: /steer/i }));
     await userEvent.click(screen.getByRole("button", { name: /abort/i }));
@@ -179,10 +179,10 @@ describe("Onboarding", () => {
     await userEvent.click(screen.getByRole("button", { name: "عربي (مصر)" }));
     expect(onSetting).toHaveBeenCalledWith("language", "ar-EG");
     await userEvent.click(screen.getByRole("button", { name: "التالي" }));
-    expect(screen.getByText(/جرّب مزود/)).toBeInTheDocument();
+    expect(screen.getByText(/العقل الذكي/)).toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: "التالي" }));
     await userEvent.click(screen.getByRole("button", { name: "التالي" }));
-    expect(screen.getByText(/الخصوصية/)).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: /الخصوصية/ })).toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: "يلا نبدأ" }));
     expect(onDone).toHaveBeenCalledOnce();
   });

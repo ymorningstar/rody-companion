@@ -41,6 +41,54 @@ export const initial: RodyState = {
   memoryCount: 0,
 };
 
+const MIND_LABEL: Record<string, string> = {
+  orb: "حالة رودي",
+  speech: "كلام",
+  transcript: "سمع",
+  step: "خطوة",
+  nudge: "اقتراح",
+  script: "مهمة خلفية",
+  council: "مجلس",
+  power: "الطاقة",
+  memory: "ذاكرة",
+  observer: "ملاحظة",
+  yield: "وقفة",
+  error: "مشكلة",
+};
+
+const SETTING_LABEL: Record<string, string> = {
+  orb_size: "حجم الكورة",
+  theme: "الثيم",
+  accent: "اللون الأساسي",
+  opacity: "الشفافية",
+  language: "اللغة",
+  listening_mode: "شكل السماع",
+  tts_tier: "طريقة الكلام",
+  tts_voice_ar: "الصوت العربي",
+  tts_voice_en: "الصوت الإنجليزي",
+  humor_dial: "جرعة الدعابة",
+  proactive: "اقتراحات من نفسه",
+  dnd: "عدم الإزعاج",
+  blindfold_mode: "درع الخصوصية",
+  trust_yellow: "يثق في الخطوات العادية",
+  night_shift: "مفاجآت الصبح",
+  telegram: "تحكم من الموبايل",
+  hotkey_ptt: "اختصار الكلام",
+  hotkey_abort: "اختصار الإيقاف",
+  hotkey_wake: "اختصار الصحوة",
+  show_step_strip: "شريط الخطوات",
+  ghost_mode: "معاينة قبل التنفيذ",
+};
+
+const DOCTOR_LABEL: Record<string, string> = {
+  python: "بايثون",
+  cuda: "كارت الشاشة",
+  audio: "الميكروفون والسماعات",
+  dpi: "دقة الشاشة",
+  providers: "العقل الذكي",
+  disk: "مساحة التخزين",
+};
+
 const MAX_CARDS = 4;
 const MAX_LOG = 200;
 
@@ -258,6 +306,10 @@ function applyEvent(state: RodyState, msg: Envelope): RodyState {
           actions: [{ id: "dismiss", label: "تمام", intent: "dismiss" }],
         }),
       };
+    case "result":
+    case "hello.ack":
+    case "ping":
+      return state;
     default:
       return { ...state, log: log(state.log, msg.type, "", msg.ts) };
   }
@@ -275,8 +327,18 @@ export default function App({ socketFactory }: { socketFactory?: SocketFactory }
   const [config, setConfig] = useState<Record<string, unknown>>({});
   const [personas, setPersonas] = useState<Persona[]>([]);
   const [testResult, setTestResult] = useState("");
+  const [bootstrap, setBootstrap] = useState<{ stage: string; percent: number } | null>(null);
+  const [schedules, setSchedules] = useState<Array<Record<string, unknown>>>([]);
   const busRef = useRef<RodyBus | null>(null);
   const tabs = ["Mind Stream", "Plan", "Scripts", "History", "Personas", "Settings"] as const;
+  const TAB_LABEL: Record<(typeof tabs)[number], string> = {
+    "Mind Stream": "شايف إيه",
+    Plan: "الخطة",
+    Scripts: "مهام الخلفية",
+    History: "السجل",
+    Personas: "الطاقم",
+    Settings: "الإعدادات",
+  };
   const [tab, setTab] = useState<(typeof tabs)[number]>("Mind Stream");
   const [onboarded, setOnboarded] = useState(() => {
     try {
@@ -295,35 +357,67 @@ export default function App({ socketFactory }: { socketFactory?: SocketFactory }
   }, []);
 
   useEffect(() => {
-    const cfg = shellBusConfig();
-    const bus = new RodyBus({
-      url: cfg.url,
-      token: cfg.token,
-      factory: socketFactory,
-      onMessage: (msg) => dispatch({ type: "event", msg }),
-      onStatus: (connected) => dispatch({ type: "status", connected }),
-    });
-    busRef.current = bus;
-    (window as unknown as { __RODY_BUS__?: RodyBus }).__RODY_BUS__ = bus;
-    void bus.ready.then((ok) => {
-      if (!ok) return;
-      void bus.request("status").then((payload) => dispatch({ type: "snapshot", payload: payload as Record<string, unknown> }));
-      void bus.request("personas.list").then((payload) => {
-        const list = (payload as { personas?: Persona[] }).personas;
-        if (list) setPersonas(list);
+    let cancelled = false;
+    const start = async () => {
+      let cfg = shellBusConfig();
+      const tauri = (window as unknown as {
+        __TAURI__?: { core?: { invoke?: (cmd: string, args?: unknown) => Promise<unknown> } };
+      }).__TAURI__;
+      if (tauri?.core?.invoke) {
+        try {
+          const credentials = (await tauri.core.invoke("bus_credentials")) as { url?: string; token?: string };
+          if (credentials?.token) cfg = { url: credentials.url ?? cfg.url, token: credentials.token };
+        } catch {
+          /* fall back to the baked dev config */
+        }
+      }
+      if (cancelled) return;
+      const bus = new RodyBus({
+        url: cfg.url,
+        token: cfg.token,
+        factory: socketFactory,
+        onMessage: (msg) => dispatch({ type: "event", msg }),
+        onStatus: (connected) => dispatch({ type: "status", connected }),
       });
-      void bus.request("config.get").then((payload) => {
-        const cfgValue = (payload as { config?: Record<string, unknown> }).config;
-        if (cfgValue) setConfig(cfgValue);
+      busRef.current = bus;
+      (window as unknown as { __RODY_BUS__?: RodyBus }).__RODY_BUS__ = bus;
+      void bus.ready.then((ok) => {
+        if (!ok || cancelled) return;
+        void bus.request("status").then((payload) => dispatch({ type: "snapshot", payload: payload as Record<string, unknown> }));
+        void bus.request("personas.list").then((payload) => {
+          const list = (payload as { personas?: Persona[] }).personas;
+          if (list) setPersonas(list);
+        });
+        void bus.request("config.get").then((payload) => {
+          const cfgValue = (payload as { config?: Record<string, unknown> }).config;
+          if (cfgValue) setConfig(cfgValue);
+        });
       });
-    });
-    return () => bus.close();
+    };
+    void start();
+    return () => {
+      cancelled = true;
+      busRef.current?.close();
+    };
   }, [socketFactory]);
 
   useEffect(() => {
     const timer = window.setInterval(() => dispatch({ type: "prune", now: Date.now() }), 1000);
     return () => window.clearInterval(timer);
   }, []);
+
+  const loadSchedules = useCallback(async () => {
+    try {
+      const payload = (await send("cron.list")) as { schedules?: Array<Record<string, unknown>> };
+      setSchedules(payload.schedules ?? []);
+    } catch {
+      setSchedules([]);
+    }
+  }, [send]);
+
+  useEffect(() => {
+    if (tab === "Settings") void loadSchedules();
+  }, [tab, loadSchedules]);
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -375,6 +469,23 @@ export default function App({ socketFactory }: { socketFactory?: SocketFactory }
         if (name === "abort-all") void busRef.current?.request("agent.abort", { reason: "hotkey" }).catch(() => undefined);
         if (name === "mute") void busRef.current?.request("power.set", { state: "hibernate", by: "hotkey" }).catch(() => undefined);
         if (name === "command-bar") void busRef.current?.request("reflex.run", { text: "" }).catch(() => undefined);
+      })
+      .then((unlisten) => unlisteners.push(unlisten))
+      .catch(() => undefined);
+    void tauri.event
+      .listen("rody://bootstrap", (event) => {
+        setBootstrap({
+          stage: String(event.payload?.["stage"] ?? "بيجهز المكوّنات…"),
+          percent: Number(event.payload?.["percent"] ?? 45),
+        });
+      })
+      .then((unlisten) => unlisteners.push(unlisten))
+      .catch(() => undefined);
+    void tauri.event
+      .listen("rody://tray", (event) => {
+        const action = String(event.payload?.["action"] ?? "");
+        if (action === "sleep") void busRef.current?.request("power.set", { state: "hibernate", by: "tray" }).catch(() => undefined);
+        if (action === "open" || action === "settings") window.location.search = "?window=command";
       })
       .then((unlisten) => unlisteners.push(unlisten))
       .catch(() => undefined);
@@ -520,16 +631,16 @@ export default function App({ socketFactory }: { socketFactory?: SocketFactory }
       <header className="cc-header">
         <div>
           <h1>
-            RODY <span>· mission control</span>
+            RODY <span>· مركز التحكم</span>
           </h1>
           <p className={`conn ${state.connected ? "ok" : "off"}`}>{state.connected ? "متصل بالدمون" : "الدمون مش شغال — شغّل `rody serve`"}</p>
         </div>
         <div className="chips">
-          <span className="chip">orb: {state.orb}</span>
-          <span className="chip">power: {state.power}</span>
-          <span className="chip">mic: {state.listening}</span>
-          <span className="chip">{state.providerCount} providers</span>
-          <span className="chip">{state.memoryCount} memories</span>
+          <span className="chip">رودي: {state.orb === "acting" ? "بينفّذ" : state.orb === "listening" ? "بيسمعك" : state.orb === "thinking" ? "بيفكر" : state.orb === "speaking" ? "بيتكلم" : "مستعد"}</span>
+          <span className="chip">{state.power === "active" ? "صاحي" : state.power === "hibernate" ? "في السبات" : "إيقاف كامل"}</span>
+          <span className="chip">الميكروفون: {state.listening === "ambient" ? "يسمعك دايماً" : state.listening === "wake_word" ? "بالاسم بس" : "نايم"}</span>
+          <span className="chip">العقل الذكي متصل</span>
+          <span className="chip">{state.memoryCount} ذكرى</span>
           <button type="button" onClick={() => send("power.set", { state: "hibernate", by: "orb" }).catch(report)}>
             السبات
           </button>
@@ -540,20 +651,20 @@ export default function App({ socketFactory }: { socketFactory?: SocketFactory }
       </header>
       <nav className="cc-tabs">
         {tabs.map((name) => (
-          <button key={name} type="button" className={tab === name ? "active" : ""} onClick={() => setTab(name)}>
-            {name}
+          <button key={name} type="button" data-tab={name} className={tab === name ? "active" : ""} onClick={() => setTab(name)}>
+            {TAB_LABEL[name]}
           </button>
         ))}
       </nav>
       <main className="cc-main">
         {tab === "Mind Stream" && (
           <section>
-            <h2>Live mind stream</h2>
+            <h2>شايف إيه دلوقتي</h2>
             <ul className="mind-stream">
               {[...state.log].reverse().map((item, index) => (
                 <li key={`${item.ts}-${index}`} data-kind={item.kind}>
                   <time>{new Date(item.ts).toLocaleTimeString()}</time>
-                  <strong>{item.kind}</strong>
+                  <strong>{MIND_LABEL[item.kind] ?? "رودي"}</strong>
                   <span>{item.text}</span>
                 </li>
               ))}
@@ -562,7 +673,7 @@ export default function App({ socketFactory }: { socketFactory?: SocketFactory }
         )}
         {tab === "Plan" && (
           <section>
-            <h2>Plan &amp; steps</h2>
+            <h2>الخطة والخطوات</h2>
             <StepStrip
               steps={state.steps}
               runState={state.runState}
@@ -587,7 +698,7 @@ export default function App({ socketFactory }: { socketFactory?: SocketFactory }
         )}
         {tab === "Scripts" && (
           <section>
-            <h2>Sandbox scripts</h2>
+            <h2>مهام في الخلفية</h2>
             <form
               className="inline-form column"
               onSubmit={async (event) => {
@@ -598,7 +709,7 @@ export default function App({ socketFactory }: { socketFactory?: SocketFactory }
             >
               <input name="name" placeholder="script name" aria-label="Script name" defaultValue="nightly_report" />
               <textarea name="code" rows={6} defaultValue={"print('hello from the sandbox')"} aria-label="Script code" />
-              <button type="submit">شغّل في الساندبوكس</button>
+              <button type="submit">شغّل مهمة</button>
             </form>
             <ul className="scripts">
               {state.scripts.map((script) => (
@@ -617,9 +728,9 @@ export default function App({ socketFactory }: { socketFactory?: SocketFactory }
         )}
         {tab === "History" && (
           <section>
-            <h2>History ledger</h2>
+            <h2>السجل</h2>
             <button type="button" onClick={() => send("history.list", { limit: 30 }).then((payload) => dispatch({ type: "local", text: JSON.stringify(payload).slice(0, 400) })).catch(report)}>
-              Refresh
+              تحديث السجل
             </button>
             <ul className="mind-stream">
               {state.log
@@ -627,7 +738,7 @@ export default function App({ socketFactory }: { socketFactory?: SocketFactory }
                 .map((item, index) => (
                   <li key={index}>
                     <time>{new Date(item.ts).toLocaleString()}</time>
-                    <strong>{item.kind}</strong>
+                    <strong>{MIND_LABEL[item.kind] ?? "رودي"}</strong>
                     <span>{item.text}</span>
                   </li>
                 ))}
@@ -636,7 +747,7 @@ export default function App({ socketFactory }: { socketFactory?: SocketFactory }
         )}
         {tab === "Personas" && (
           <section>
-            <h2>The crew</h2>
+            <h2>الطاقم</h2>
             <PersonaStudio
               personas={personas.length ? personas : state.personas}
               onAdd={(name, role) =>
@@ -656,11 +767,11 @@ export default function App({ socketFactory }: { socketFactory?: SocketFactory }
         )}
         {tab === "Settings" && (
           <section>
-            <h2>Settings</h2>
+            <h2>الإعدادات</h2>
             <div className="settings-grid">
               {Object.entries(config).map(([key, value]) => (
                 <label key={key}>
-                  <span>{key}</span>
+                  <span>{SETTING_LABEL[key] ?? "خيار"}</span>
                   {typeof value === "boolean" ? (
                     <input
                       type="checkbox"
@@ -681,13 +792,82 @@ export default function App({ socketFactory }: { socketFactory?: SocketFactory }
                 </label>
               ))}
               <button type="button" onClick={() => send("doctor.run").then((payload) => setDoctor(payload as Record<string, unknown>)).catch(report)}>
-                Run doctor
+                فحص ذكي للجهاز
               </button>
               <button type="button" onClick={() => send("config.get").then((payload) => setConfig((payload as { config: Record<string, unknown> }).config)).catch(report)}>
-                Reload config
+                تحديث الإعدادات
               </button>
             </div>
-            {doctor && <pre className="doctor">{JSON.stringify(doctor, null, 2)}</pre>}
+            <h3>المواعيد والمهام المؤجلة</h3>
+            <ul className="schedules">
+              {schedules.length === 0 && <li className="empty">مفيش مواعيد لسه — قول «فكرني بعد نص ساعة…» أو أضف موعد تحت.</li>}
+              {schedules.map((entry) => {
+                const spec = (entry.spec as Record<string, unknown>) ?? {};
+                const kind = String(spec["kind"] ?? "interval");
+                const next = Number(entry.next_run_ms ?? 0);
+                return (
+                  <li key={String(entry.id)}>
+                    <div>
+                      <strong>{String(entry.name ?? "موعد")}</strong>
+                      <span className="schedule-kind">
+                        {kind === "once" ? "مرة واحدة" : kind === "daily" ? "كل يوم" : kind === "weekly" ? "كل أسبوع" : "متكرر"}
+                        {entry.enabled === false ? " · اتشغّل" : next ? ` · ${new Date(next).toLocaleString("ar-EG")}` : ""}
+                      </span>
+                    </div>
+                    <div className="schedule-actions">
+                      <button
+                        type="button"
+                        onClick={() => send("cron.run", { id: entry.id }).then(() => loadSchedules()).catch(report)}
+                      >
+                        شغّل الآن
+                      </button>
+                      <button
+                        type="button"
+                        className="danger"
+                        onClick={() => send("cron.remove", { id: entry.id }).then(() => loadSchedules()).catch(report)}
+                      >
+                        حذف
+                      </button>
+                    </div>
+                  </li>
+                );
+              })}
+            </ul>
+            <form
+              className="inline-form"
+              onSubmit={async (event) => {
+                event.preventDefault();
+                const data = new FormData(event.currentTarget);
+                await send("cron.add", {
+                  name: data.get("name"),
+                  schedule: data.get("schedule"),
+                  command: `say:${String(data.get("command") ?? "")}`,
+                })
+                  .then(() => loadSchedules())
+                  .catch(report);
+                event.currentTarget.reset();
+              }}
+            >
+              <input name="name" placeholder="اسم الموعد" aria-label="Schedule name" />
+              <input name="schedule" placeholder="فكرني بعد نص ساعة / كل يوم 9 الصبح" aria-label="Schedule when" />
+              <input name="command" placeholder="هقولك إيه؟" aria-label="Schedule message" />
+              <button type="submit">أضف موعد</button>
+            </form>
+            {doctor && (
+              <div className="doctor">
+                <p>{(doctor as { recommended_profile?: string }).recommended_profile === "high-vram"
+                  ? "جهازك جاهز للأداء العالي — الصوت والرؤية محليين."
+                  : (doctor as { recommended_profile?: string }).recommended_profile === "cpu-gaming-lite"
+                    ? "هشتغل بوضع خفيف عشان أسيب كارت الشاشة للألعاب."
+                    : "الوضع المتوازن مُفعّل — سرعة جيدة من غير ما يزحم الجهاز."}</p>
+                {((doctor as { checks?: Array<{ name: string; status: string; detail: string }> }).checks ?? []).map((check) => (
+                  <div key={check.name} className={`check check-${check.status}`}>
+                    <span>{check.status === "ok" ? "✓" : check.status === "warn" ? "!" : "×"}</span>
+                    <span>{(DOCTOR_LABEL[check.name] ?? (check.name.startsWith("pkg:") ? "مكوّن إضافي" : "فحص"))}</span>
+                  </div>
+                ))}
+              </div>
+            )}
           </section>
         )}
       </main>
@@ -704,6 +884,21 @@ export default function App({ socketFactory }: { socketFactory?: SocketFactory }
           onSetting={(key, value) => {
             setConfig({ ...config, [key]: value });
             send("config.update", { key, value }).catch(report);
+          }}
+          onConnect={(provider, key) => {
+            void send("provider.set_key", { provider, key })
+              .then(() => setTestResult("اتحفظ المفتاح ✓"))
+              .catch((error) => setTestResult(String(error)));
+          }}
+          bootstrap={bootstrap}
+          onBootstrap={() => {
+            const tauri = (window as unknown as { __TAURI__?: { core?: { invoke?: (cmd: string, args?: unknown) => Promise<unknown> } } }).__TAURI__;
+            if (!tauri?.core?.invoke) {
+              setBootstrap({ stage: "التجهيز متاح في نسخة سطح المكتب", percent: 100 });
+              return;
+            }
+            setBootstrap({ stage: "بيجهز المكوّنات…", percent: 10 });
+            void tauri.core.invoke("bootstrap_runtime").catch((error) => setBootstrap({ stage: String(error), percent: 100 }));
           }}
           onDone={() => {
             try {

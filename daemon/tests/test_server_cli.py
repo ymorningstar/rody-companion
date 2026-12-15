@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+from datetime import datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
@@ -273,3 +274,124 @@ async def test_session_whiteboard_annotate_and_draw_to_ask(tmp_path):
 
     invalid = await s.handle(bus.request("vision.region", {"points": [{"x": 0.1, "y": 0.1}]}, id="4"))
     assert invalid[0].kind == "error"
+
+
+async def test_rehearsal_events_stream_before_request_finishes(tmp_path):
+    s = session(tmp_path)
+    await s.handle(bus.request("agent.start", {"goal": "stream test"}, id="1"))
+    await s.handle(bus.request("agent.plan", {"plan": '{"steps":[{"action":"click","args":{"mark":1}}]}', "marks": [1]}, id="2"))
+    seen = []
+    s.event_sink = seen.append
+    task = asyncio.create_task(s.handle(bus.request("agent.rehearse", {"delay_s": 0.2}, id="3")))
+    await asyncio.sleep(0.12)
+    assert seen, "events must reach the socket before the request returns"
+    assert any(env.kind == "event.step" for env in seen)
+    await task
+    s.event_sink = None
+
+
+async def test_provider_key_is_vaulted(tmp_path, monkeypatch):
+    monkeypatch.setenv("RODY_MASTER_KEY", "unit-test-master-key")
+    s = session(tmp_path)
+    reply = await s.handle(bus.request("provider.set_key", {"provider": "groq", "key": "gsk_unit_test_123456"}, id="1"))
+    assert reply[0].payload["payload"]["saved"] is True
+    assert s.vault is not None and s.vault.get("provider:groq") == "gsk_unit_test_123456"
+    bad = await s.handle(bus.request("provider.set_key", {"provider": "nope", "key": "x"}, id="2"))
+    assert bad[0].kind == "error"
+
+
+async def test_abort_reaches_a_running_rehearsal_immediately(tmp_path):
+    s = session(tmp_path)
+    auth = BusAuth("abort-token")
+    bus_server = BusServer(s, auth, "127.0.0.1", 0)
+    server = await bus_server.start()
+    port = server.sockets[0].getsockname()[1]
+    try:
+        async with connect(f"ws://127.0.0.1:{port}") as ws:
+            await ws.send(bus.Envelope("hello", {"token": "abort-token", "protocol": 1}).encode())
+            await ws.recv()
+            await ws.send(bus.request("agent.start", {"goal": "slow run"}, id="a").encode())
+            await ws.send(bus.request("agent.plan", {"plan": '{"steps":[{"action":"click","args":{"mark":1}},{"action":"click","args":{"mark":2}}]}', "marks": [1, 2]}, id="b").encode())
+            await asyncio.sleep(0.15)
+            started = asyncio.get_event_loop().time()
+            await ws.send(bus.request("agent.rehearse", {"delay_s": 1.0}, id="c").encode())
+            await asyncio.sleep(0.2)
+            await ws.send(bus.request("agent.abort", {"reason": "user abort"}, id="d").encode())
+            abort_seen = False
+            deadline = asyncio.get_event_loop().time() + 1.5
+            while asyncio.get_event_loop().time() < deadline:
+                message = Envelope.from_json(await asyncio.wait_for(ws.recv(), timeout=2))
+                if message.id == "d" and message.kind == "result":
+                    abort_seen = True
+                    break
+            elapsed = asyncio.get_event_loop().time() - started
+            assert abort_seen, "abort must be answered while the rehearsal is still running"
+            assert elapsed < 1.4, f"abort waited behind the rehearsal ({elapsed:.2f}s)"
+            assert s.fsm.run.state == "aborted"
+    finally:
+        await bus_server.stop()
+
+
+async def test_schedule_tick_runs_and_marks(tmp_path):
+    s = session(tmp_path)
+    entry = s.scheduler.add("تذكير", "بعد 20 دقيقة", "say:اشرب مية", now=datetime.now() - timedelta(minutes=30))
+    s.outbox.clear()
+    assert await s.tick_schedules() == 1
+    assert any(env.kind == "event.proactive" and "مية" in env.payload["body"] for env in s.outbox)
+    assert s.scheduler.entries[entry.id].last_run_ms > 0
+    assert s.scheduler.entries[entry.id].enabled is False
+    assert s.history.recent(kind="cron")
+
+
+async def test_schedule_is_silent_in_hibernate_and_flushes_on_wake(tmp_path):
+    s = session(tmp_path)
+    s.power.enter("hibernate", by="voice")
+    s.scheduler.add("تذكير", "بعد 20 دقيقة", "say:مية", now=datetime.now() - timedelta(minutes=30))
+    s.outbox.clear()
+    await s.tick_schedules()
+    assert not any(env.kind == "event.proactive" for env in s.outbox)
+    assert s.alert_queue
+    reply = await s.handle(bus.request("power.wake", {"by": "hotkey"}, id="w"))
+    assert any(env.kind == "event.proactive" for env in reply)
+    assert not s.alert_queue
+
+
+async def test_schedule_script_runs_through_sandbox(tmp_path):
+    s = session(tmp_path)
+    s.scheduler.add("report", "بعد 5 دقائق", "script:print('scheduled ok')", now=datetime.now() - timedelta(minutes=30))
+    s.outbox.clear()
+    await s.tick_schedules()
+    script = [env for env in s.outbox if env.kind == "event.script"]
+    assert script and script[0].payload["status"] == "done"
+
+
+async def test_voice_creates_reminders_and_repeating_tasks(tmp_path):
+    s = session(tmp_path)
+    remind = await s.handle(bus.request("reflex.run", {"text": "فكرني بعد 10 دقايق أشرب مية"}, id="1"))
+    assert remind[0].payload["payload"]["intent"] == "remind"
+    daily = await s.handle(bus.request("reflex.run", {"text": "كل يوم الساعة 9 الصبح قولي صباح الخير"}, id="2"))
+    assert daily[0].payload["payload"]["intent"] == "schedule"
+    entries = s.scheduler.list()
+    assert len(entries) == 2
+    assert any(entry.spec["kind"] == "once" for entry in entries)
+    assert any(entry.spec["kind"] == "daily" for entry in entries)
+
+
+async def test_bus_server_ticks_schedules_in_background(tmp_path):
+    s = session(tmp_path)
+    s.scheduler_interval_s = 0.05
+    bus_server = BusServer(s, BusAuth("tick-token"), "127.0.0.1", 0)
+    server = await bus_server.start()
+    port = server.sockets[0].getsockname()[1]
+    try:
+        async with connect(f"ws://127.0.0.1:{port}") as ws:
+            await ws.send(bus.Envelope("hello", {"token": "tick-token", "protocol": 1}).encode())
+            await ws.recv()
+            # Add the due task after the socket is attached so the live sink
+            # observes the emission exactly like the running app does.
+            s.scheduler.add("تنبيه", "بعد 20 دقيقة", "say:اجتماع بعد شوية", now=datetime.now() - timedelta(minutes=30))
+            message = Envelope.from_json(await asyncio.wait_for(ws.recv(), timeout=2))
+            assert message.kind == "event.proactive"
+            assert "اجتماع" in message.payload["body"]
+    finally:
+        await bus_server.stop()

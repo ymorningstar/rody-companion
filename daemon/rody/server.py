@@ -9,38 +9,38 @@ from __future__ import annotations
 
 import asyncio
 import json
-from pathlib import Path
 from typing import Any
 
 from . import bus
 from .agent.ghost import GhostRehearsal
 from .agent.planner import PlannedAction, parse_plan
-from .agent.state_machine import AgentFSM, StepRecord
+from .agent.state_machine import AgentFSM
 from .bus import BusAuth, Envelope
-from .config import Settings, ROLE_NAMES
+from .config import ROLE_NAMES, Settings
 from .doctor import Doctor
-from .errors import AuthError, RodyError
+from .errors import RodyError
 from .history import History
 from .listening import ListeningController
 from .memory.co_evolve import CoEvolution
 from .memory.extractor import MemoryExtractor
 from .memory.store import MemoryStore
 from .memory.twin import Twin
-from .mcp.connectors import FilesystemConnector
 from .personas import PersonaRegistry
 from .power import PowerController
-from .proactive.cron import Scheduler
+from .proactive.cron import Scheduler, parse_schedule
+from .proactive.engine import ProactiveEngine, Signal
+from .providers.catalog import BY_ID
 from .providers.gateway import Gateway
 from .redact import Redactor
-from .reflex import ReflexRouter, confirmation_for
+from .reflex import ReflexRouter, confirmation_for, parse_duration_minutes
 from .sandbox import Sandbox
+from .secrets import master_secret
 from .settings_live import LiveConfig, update_setting
-from .skills_forge import load as load_skill
-from .proactive.engine import ProactiveEngine, Signal
+from .vault import Vault
 from .vision.blindfold import Blindfold
 from .vision.marks import Mark
-from .vision.region import RegionRequest
 from .vision.observer import ScreenObserver
+from .vision.region import RegionRequest
 
 CLOSE_MALFORMED = bus.CLOSE_MALFORMED
 CLOSE_UNAUTHORIZED = bus.CLOSE_UNAUTHORIZED
@@ -95,11 +95,25 @@ class RodySession:
             listening=self.listening,
         )
         self.skills_dir = data / "skills"
+        # The vault is opened lazily: the first provider key, not app launch,
+        # is what may touch the Windows Credential Manager.
+        self.vault = None
+        self.scheduler_interval_s = 2.0
+        self.alert_queue: list[dict[str, Any]] = []
         self.outbox: list[Envelope] = []
+        #: When the WebSocket server is attached, events are pushed the moment
+        #: they happen instead of waiting for the request to finish.
+        self.event_sink = None
 
     # ── events ─────────────────────────────────────────────────────────────
     def emit(self, env: Envelope) -> None:
         self.outbox.append(env)
+        sink = self.event_sink
+        if sink is not None:
+            try:
+                sink(env)
+            except Exception:  # pragma: no cover - transport teardown
+                pass
 
     def _drain(self) -> list[Envelope]:
         events, self.outbox = self.outbox, []
@@ -140,8 +154,28 @@ class RodySession:
         }
 
     async def _m_reflex_run(self, params: dict[str, Any]) -> dict[str, Any]:
-        intent = self.reflex.match(str(params.get("text", "")))
+        raw_text = str(params.get("text", ""))
+        intent = self.reflex.match(raw_text)
         if intent is None:
+            spoken = raw_text.lower()
+            if any(word in spoken for word in ("فكرني", "ذكرني", "remind me")):
+                minutes = parse_duration_minutes(raw_text) or 10
+                entry = self.scheduler.add("تذكير", f"بعد {minutes} دقيقة", f"say:{raw_text}")
+                return {
+                    "matched": True,
+                    "intent": "remind",
+                    "schedule": entry.__dict__,
+                    "speak": f"تمام، هفكرك بعد {minutes} دقيقة.",
+                }
+            spec = parse_schedule(raw_text)
+            if spec is not None and any(word in spoken for word in ("كل", "يوم", "every", "daily", "اسبوع", "أسبوع", "بعد", "once", "مرة واحدة", "مره واحده")):
+                entry = self.scheduler.add(raw_text[:50], raw_text, f"say:{raw_text}")
+                return {
+                    "matched": True,
+                    "intent": "schedule",
+                    "schedule": entry.__dict__,
+                    "speak": f"تمام، عملت موعد: {spec.describe()}.",
+                }
             return {"matched": False}
         if intent.name in {"hibernate", "full_pause"}:
             state = "hibernate" if intent.name == "hibernate" else "full_pause"
@@ -174,6 +208,7 @@ class RodySession:
     async def _m_power_wake(self, params: dict[str, Any]) -> dict[str, Any]:
         self.power.wake(by=str(params.get("by", "hotkey")), now_ms=bus.now_ms())
         self.emit(bus.power("active", str(params.get("by", "hotkey"))))
+        self.flush_alerts(bus.now_ms())
         return self.power.snapshot()
 
     async def _m_listening_set(self, params: dict[str, Any]) -> dict[str, Any]:
@@ -225,6 +260,11 @@ class RodySession:
             "proactive_candidate": observation.proactive_candidate,
             "summary": observation.summary,
         }
+
+    async def _m_agent_reset(self, _params: dict[str, Any]) -> dict[str, Any]:
+        self.fsm.run = None
+        self.emit(bus.orb("dormant", "reset"))
+        return {"reset": True}
 
     async def _m_agent_start(self, params: dict[str, Any]) -> dict[str, Any]:
         run = self.fsm.start(str(params.get("goal", "")), now_ms=bus.now_ms())
@@ -329,6 +369,21 @@ class RodySession:
         self.history.record("task", "draw-to-ask", body=prompt[:400], status="pending", meta={"bbox": list(request.bbox)})
         return {**request.snapshot(), "prompt": prompt}
 
+    async def _m_provider_set_key(self, params: dict[str, Any]) -> dict[str, Any]:
+        provider = str(params.get("provider", "")).strip()
+        key = str(params.get("key", "")).strip()
+        if provider not in BY_ID:
+            raise RodyError(f"unknown provider {provider!r}")
+        if not key:
+            raise RodyError("a key is required")
+        if self.vault is None:
+            self.vault = Vault(self.settings.data_dir / "vault.json", master_secret(self.settings.data_dir).value)
+            if getattr(self.gateway, "vault", None) is None:
+                self.gateway.vault = self.vault
+        self.vault.set(f"provider:{provider}", key)
+        self.redactor.add_secret(key)
+        return {"provider": provider, "saved": True}
+
     async def _m_personas_list(self, _params: dict[str, Any]) -> dict[str, Any]:
         return {"personas": [p.as_dict() for p in self.registry.list()]}
 
@@ -382,6 +437,19 @@ class RodySession:
         entry = self.scheduler.add(str(params.get("name", "task")), str(params.get("schedule", "")), str(params.get("command", "")))
         return entry.__dict__
 
+    async def _m_cron_run(self, params: dict[str, Any]) -> dict[str, Any]:
+        entry = next((item for item in self.scheduler.list() if item.id == params.get("id")), None)
+        if entry is None:
+            raise RodyError("unknown schedule")
+        await self.execute_schedule(entry, bus.now_ms())
+        return {"ran": entry.id, "status": "ok"}
+
+    async def _m_cron_remove(self, params: dict[str, Any]) -> dict[str, Any]:
+        return {"removed": self.scheduler.remove(str(params.get("id", "")))}
+
+    async def _m_cron_toggle(self, params: dict[str, Any]) -> dict[str, Any]:
+        return {"enabled": self.scheduler.set_enabled(str(params.get("id", "")), bool(params.get("enabled", True)))}
+
     async def _m_doctor_run(self, _params: dict[str, Any]) -> dict[str, Any]:
         return Doctor(self.settings).run()
 
@@ -390,6 +458,53 @@ class RodySession:
 
     async def _m_config_update(self, params: dict[str, Any]) -> dict[str, Any]:
         return update_setting(self.config, str(params.get("key", "")), params.get("value"))
+
+    async def execute_schedule(self, entry: Any, now_ms: int) -> str:
+        """Run one scheduled task. Silent during hibernate; alerts queue."""
+        command = str(entry.command or "").strip()
+        status = "done"
+        text = ""
+        if command.startswith("script:"):
+            run = await self.sandbox.run(command[len("script:"):].strip(), name=entry.name)
+            status = run.status
+            self.emit(bus.script(run.run_id, run.name, run.lang, run.status, run.exit_code, run.lines[-20:]))
+            text = f"script {entry.name}: {run.status}"
+        else:
+            text = command[len("say:"):].strip() if command.startswith("say:") else command
+        if text:
+            alert = {
+                "nudge_id": f"nudge-{entry.id}-{now_ms}",
+                "title": entry.name,
+                "body": text,
+                "source": "schedule",
+                "confidence": 1.0,
+            }
+            can_speak = self.power.allows("proactive") and not self.settings.dnd and not self.listening.is_snoozed(now_ms)
+            if can_speak:
+                self.emit(bus.proactive(**alert))
+            else:
+                self.alert_queue.append(alert)
+        self.scheduler.mark_run(entry.id, now_ms)
+        self.history.record("cron", entry.name, body=text[:300], ref=entry.id, status=status)
+        return status
+
+    async def tick_schedules(self, now_ms: int | None = None) -> int:
+        now_ms = bus.now_ms() if now_ms is None else now_ms
+        ran = 0
+        for entry in self.scheduler.due(now_ms):
+            await self.execute_schedule(entry, now_ms)
+            ran += 1
+        return ran
+
+    def flush_alerts(self, now_ms: int) -> int:
+        if not (self.power.allows("proactive") and not self.settings.dnd):
+            return 0
+        flushed = 0
+        while self.alert_queue:
+            alert = self.alert_queue.pop(0)
+            self.emit(bus.proactive(**alert))
+            flushed += 1
+        return flushed
 
     async def _m_greeting(self, _params: dict[str, Any]) -> dict[str, Any]:
         from .greeting import compose_greeting
@@ -417,36 +532,95 @@ class BusServer:
         try:
             first = await asyncio.wait_for(websocket.recv(), timeout=10)
             env = Envelope.from_json(first)
-        except (TimeoutError, Exception):
+        except Exception:
             await websocket.close(code=CLOSE_MALFORMED, reason="bad handshake")
             return
         if env.kind != "hello" or not self.auth.verify(str(env.payload.get("token", ""))):
             await websocket.close(code=CLOSE_UNAUTHORIZED, reason="bad token")
             return
-        await websocket.send(bus.Envelope("hello.ack", {"ok": True, "protocol": 1, "session": "ready"}).encode())
+
+        outbox: asyncio.Queue[Envelope | None] = asyncio.Queue()
+
+        async def sender() -> None:
+            while True:
+                item = await outbox.get()
+                if item is None:
+                    return
+                try:
+                    await websocket.send(item.encode())
+                except Exception:  # pragma: no cover - peer gone
+                    return
+
+        send_task = asyncio.create_task(sender())
+        self.session.event_sink = outbox.put_nowait
+        outbox.put_nowait(bus.Envelope("hello.ack", {"ok": True, "protocol": 1, "session": "ready"}))
+        tasks: set[asyncio.Task] = set()
+
+        async def dispatch(env: Envelope) -> None:
+            # Requests run concurrently so Abort/Pause/Annotate land while a
+            # long automation step or speech turn is still in flight.
+            try:
+                for reply in await self.session.handle(env):
+                    if reply.kind in {"result", "error"}:
+                        outbox.put_nowait(reply)
+            except Exception as exc:  # pragma: no cover - defensive
+                outbox.put_nowait(bus.error(5500, str(exc), id=env.id))
+
         try:
             async for raw in websocket:
                 try:
                     env = Envelope.from_json(raw)
                 except Exception:
-                    await websocket.send(bus.error(4400, "malformed envelope").encode())
+                    outbox.put_nowait(bus.error(4400, "malformed envelope"))
                     continue
-                for reply in await self.session.handle(env):
-                    await websocket.send(reply.encode())
+                task = asyncio.create_task(dispatch(env))
+                tasks.add(task)
+                task.add_done_callback(tasks.discard)
         except Exception:  # pragma: no cover - transport close
-            return
+            pass
+        finally:
+            self.session.event_sink = None
+            for task in tasks:
+                task.cancel()
+            outbox.put_nowait(None)
+            try:
+                await asyncio.wait_for(send_task, timeout=2)
+            except (TimeoutError, asyncio.CancelledError):
+                send_task.cancel()
 
     async def start(self):
         from websockets.asyncio.server import serve
 
         self._server = await serve(self.handler, self.host, self.port)
+        self._scheduler_task = asyncio.create_task(self._scheduler_loop())
         return self._server
+
+    async def _scheduler_loop(self) -> None:
+        interval = max(0.02, float(getattr(self.session, "scheduler_interval_s", 2.0)))
+        while True:
+            try:
+                await self.session.tick_schedules()
+            except asyncio.CancelledError:
+                raise
+            except Exception:  # pragma: no cover - a bad schedule must not kill the loop
+                pass
+            await asyncio.sleep(interval)
 
     async def serve_forever(self) -> None:  # pragma: no cover - runtime
         server = await self.start()
         await server.serve_forever()
 
     async def stop(self) -> None:
+        task = getattr(self, "_scheduler_task", None)
+        if task is not None:
+            task.cancel()
+            try:
+                await task
+            except asyncio.CancelledError:
+                pass
+            except Exception:
+                pass
+            self._scheduler_task = None
         if self._server is not None:
             self._server.close()
             await self._server.wait_closed()

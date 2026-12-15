@@ -40,16 +40,25 @@ _WEEKLY = re.compile(r"(?:كل|every)\s+(?:يوم\s+)?([\w؀-ۿ]+)")
 
 PERSIAN = str.maketrans("۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩", "01234567890123456789")
 
+_DELAY = re.compile(r"(?:بعد|after|in)\s+(\d+)\s*(دقيقة|دقيقه|دقايق|دقائق|minute|minutes|min|ساعة|ساعه|ساعات|hour|hours|h)\b")
+_ONCE = re.compile(r"(?:النهارده|اليوم|today|once|مره واحده|مرة واحدة|مره بس)")
+_WORD_DELAYS = {"نص ساعه": 30, "نصف ساعه": 30, "ربع ساعه": 15, "ساعه": 60, "ساعتين": 120, "ساعتین": 120, "دقيقتين": 2}
+
 
 @dataclass(frozen=True, slots=True)
 class CronSpec:
-    kind: str  # interval | daily | weekly
+    kind: str  # interval | daily | weekly | once
     minutes: int = 0
     hour: int = 9
     minute: int = 0
     weekday: int = 0
+    at_ms: int = 0  # absolute timestamp for one-shot tasks
 
     def describe(self) -> str:
+        if self.kind == "once":
+            if self.at_ms:
+                return "once at " + datetime.fromtimestamp(self.at_ms / 1000).strftime("%Y-%m-%d %H:%M")
+            return "once"
         if self.kind == "interval":
             if self.minutes % 60 == 0:
                 return f"every {self.minutes // 60} hour(s)"
@@ -77,10 +86,34 @@ def _parse_clock(text: str) -> tuple[int, int] | None:
     return hour, minute
 
 
-def parse_schedule(text: str) -> CronSpec | None:
+def parse_schedule(text: str, now: datetime | None = None) -> CronSpec | None:
     if not text:
         return None
+    now = now or datetime.now()
     spoken = normalize_speech(text.translate(PERSIAN))
+
+    # One-shot relative: "بعد 20 دقيقة", "after 1 hour", "in 15 minutes".
+    delay = _DELAY.search(spoken)
+    if delay:
+        amount = int(delay.group(1))
+        unit = delay.group(2)
+        minutes = amount * 60 if unit in {"ساعة", "ساعه", "ساعات", "hour", "hours", "h"} else amount
+        if minutes > 0:
+            return CronSpec(kind="once", minutes=minutes, at_ms=int((now + timedelta(minutes=minutes)).timestamp() * 1000))
+    if re.search(r"(?:بعد|after|in)\s+", spoken):
+        for word, minutes in _WORD_DELAYS.items():
+            if word in spoken:
+                return CronSpec(kind="once", minutes=minutes, at_ms=int((now + timedelta(minutes=minutes)).timestamp() * 1000))
+
+    # One-shot clock: "النهاردة الساعة 10 بليل مرة واحدة".
+    if _ONCE.search(spoken) and not _DAILY.search(spoken):
+        clock = _parse_clock(spoken)
+        if clock:
+            at = now.replace(hour=clock[0], minute=clock[1], second=0, microsecond=0)
+            if at <= now:
+                at += timedelta(days=1)
+            return CronSpec(kind="once", hour=clock[0], minute=clock[1], at_ms=int(at.timestamp() * 1000))
+
     interval = _INTERVAL.search(spoken)
     if interval:
         amount = int(interval.group(1))
@@ -112,6 +145,10 @@ def parse_schedule(text: str) -> CronSpec | None:
 
 
 def next_run(spec: CronSpec, after: datetime) -> datetime:
+    if spec.kind == "once":
+        if spec.at_ms:
+            return datetime.fromtimestamp(spec.at_ms / 1000)
+        return after
     if spec.kind == "interval":
         return after + timedelta(minutes=spec.minutes)
     if spec.kind == "daily":
@@ -167,10 +204,10 @@ class Scheduler:
         os.replace(tmp, self.path)
 
     def add(self, name: str, schedule_text: str, command: str, now: datetime | None = None) -> ScheduleEntry:
-        spec = parse_schedule(schedule_text)
+        now = now or datetime.now()
+        spec = parse_schedule(schedule_text, now)
         if spec is None:
             raise ValueError(f"could not understand the schedule {schedule_text!r}")
-        now = now or datetime.now()
         entry = ScheduleEntry(
             id=f"cron-{uuid.uuid4().hex[:6]}",
             name=name,
@@ -210,6 +247,10 @@ class Scheduler:
         now_ms = int(time.time() * 1000) if now_ms is None else now_ms
         entry.last_run_ms = now_ms
         spec = entry.spec_obj()
-        entry.next_run_ms = int(next_run(spec, datetime.fromtimestamp(now_ms / 1000)).timestamp() * 1000)
+        if spec.kind == "once":
+            entry.enabled = False  # exactly once
+            entry.next_run_ms = 0
+        else:
+            entry.next_run_ms = int(next_run(spec, datetime.fromtimestamp(now_ms / 1000)).timestamp() * 1000)
         self._save()
         return entry

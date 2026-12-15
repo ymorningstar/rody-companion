@@ -8,18 +8,25 @@ import pytest
 
 from rody.errors import McpError, SandboxError, ToolNotAllowed
 from rody.listening import ListeningController
+from rody.mcp.client import McpClient
+from rody.mcp.connectors import CalendarConnector, FilesystemConnector, WebSearchConnector
 from rody.memory.co_evolve import CoEvolution
 from rody.memory.extractor import MemoryExtractor
 from rody.memory.store import MemoryStore
 from rody.memory.twin import Twin
-from rody.mcp.client import McpClient
-from rody.mcp.connectors import CalendarConnector, FilesystemConnector, WebSearchConnector
 from rody.power import HIBERNATE, PowerController
 from rody.proactive.cron import Scheduler, next_run, parse_schedule
 from rody.proactive.engine import ProactiveEngine, Signal
 from rody.sandbox import Sandbox
-from rody.skills_forge import RecordedStep, dry_run, export_skill_md, forge, import_skill_md, load, save
-
+from rody.skills_forge import (
+    RecordedStep,
+    dry_run,
+    export_skill_md,
+    forge,
+    import_skill_md,
+    load,
+    save,
+)
 
 # ── proactive ───────────────────────────────────────────────────────────────
 
@@ -42,7 +49,7 @@ def test_proactive_suppressions(tmp_path):
     power = PowerController()
     listening = ListeningController("wake_word")
     p = engine(power=power, listening=listening)
-    sig = Signal(error_signature="boom", error_age_s=200, now_ms=1000)
+    Signal(error_signature="boom", error_age_s=200, now_ms=1000)
     assert p.evaluate(Signal(error_signature="boom", error_age_s=200, call_active=True, now_ms=1000)) is None
     assert p.evaluate(Signal(error_signature="boom", error_age_s=200, media_playing=True, now_ms=1000)) is None
     assert p.evaluate(Signal(error_signature="boom", error_age_s=200, now_ms=1000, call_active=False)) is not None
@@ -288,3 +295,22 @@ def test_skill_save_load_and_markdown_roundtrip(tmp_path):
     assert imported.goal == "search for rody"
     assert [step.action for step in imported.steps] == ["click", "type"]
     assert imported.status == "imported"
+
+
+def test_one_shot_delays_arabic_and_english(tmp_path):
+    now = datetime(2026, 12, 15, 10, 0)
+    ar = parse_schedule("بعد 20 دقيقة", now)
+    assert ar.kind == "once" and ar.at_ms == int((now + timedelta(minutes=20)).timestamp() * 1000)
+    en = parse_schedule("after 1 hour", now)
+    assert en.kind == "once" and en.minutes == 60
+    words = parse_schedule("فكرني بعد نص ساعة", now)
+    assert words.kind == "once" and words.minutes == 30
+    tonight = parse_schedule("النهاردة الساعة 10 بليل مرة واحدة", now)
+    assert tonight.kind == "once" and tonight.hour == 22
+    assert next_run(ar, now) == datetime.fromtimestamp(ar.at_ms / 1000)
+    sched = Scheduler(tmp_path / "cron.json")
+    entry = sched.add("تذكير", "بعد 10 دقائق", "say:اشرب مية", now=now)
+    assert entry.next_run_ms > 0
+    sched.mark_run(entry.id, now_ms=int((now + timedelta(minutes=11)).timestamp() * 1000))
+    assert sched.entries[entry.id].enabled is False
+    assert sched.due(int((now + timedelta(days=1)).timestamp() * 1000)) == []

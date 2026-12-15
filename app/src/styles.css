@@ -987,3 +987,51 @@ pre {
   background: #081322f2;
   color: var(--cyan);
 }
+
+/* ── schedules ───────────────────────────────────────────────────────── */
+.schedules {
+  list-style: none;
+  padding: 0;
+  margin: 12px 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.schedules li {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 10px 12px;
+  background: #08111d99;
+  font-size: 13px;
+}
+
+.schedules li.empty {
+  color: var(--muted);
+  justify-content: center;
+}
+
+.schedules strong {
+  display: block;
+  color: var(--cyan);
+  font-weight: 600;
+}
+
+.schedule-kind {
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.schedule-actions {
+  display: flex;
+  gap: 6px;
+}
+
+.schedule-actions .danger {
+  color: var(--danger);
+  border-color: #ff7a9055;
+}
