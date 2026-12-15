@@ -1,6 +1,6 @@
-# Rody — Architecture Specification
+# Rody — Architecture Specification (v2)
 
-> **رودي** · a spaceship-HUD desktop companion for Windows that listens, sees, speaks Egyptian Arabic + English, and drives the desktop under your finger.
+> **رودي** · a spaceship-HUD desktop companion for Windows that listens, sees, speaks Egyptian Arabic + English, and drives the desktop under your finger — at conversation latency, under your hand, and with a hard privacy floor.
 >
 > This document is the contract the code is held to. Every subsystem named here maps to a module in this repository; every invariant marked **MUST** is asserted by a test.
 
@@ -8,11 +8,13 @@
 
 ## 1. Product thesis
 
-A desktop assistant is useful only when it is *always there* and *never in the way*. Rody is built around three product rules:
+A desktop assistant is useful only when it is *always there*, *never in the way*, and *fast enough to feel like a call, not a form*. Rody is built around five rules:
 
-1. **Ambient, not modal.** Rody lives as a transparent click-through overlay. The desktop stays fully usable; the prototype reactor orb (60 px) is the only interactive pixel on the overlay until a HUD card sprouts.
-2. **Offline-first, cloud-optional.** Wake-word, VAD, STT, TTS, memory and screenshot capture run locally. Cloud LLMs are a *bring-your-own-key* upgrade, never a hard dependency.
-3. **Interruptible by design.** Any automation can be paused, steered, or aborted mid-step from the keyboard (`Esc`), the orb, or voice (`"استنى"`). Voice playback cuts at < 30 ms.
+1. **Ambient, not modal.** Rody lives as a transparent click-through overlay. The 60 px reactor orb is the only interactive pixel until a HUD card sprouts. A full Command Center window exists, but is optional and hides cleanly.
+2. **Call-like latency.** First audio must arrive in **< 800 ms** end-to-end, and reflexive OS commands must execute in **< 50 ms** without touching any model.
+3. **Offline-first, cloud-optional.** Wake-word, VAD, STT, TTS, memory, screen awareness and capture run locally. Cloud LLMs are a *bring-your-own-key* upgrade.
+4. **The human always wins.** Any physical mouse movement or untagged keystroke freezes automation in **< 15 ms**. Any step can be paused, steered, or aborted from keyboard, orb, or voice.
+5. **Privacy is a floor, not a setting.** Banking, password managers, private browsing, and secrets files are blindfolded instantly in both processes. "Forget" hard-deletes everywhere. Incognito turns are never written.
 
 ## 2. Two-process topology
 
@@ -21,31 +23,34 @@ A desktop assistant is useful only when it is *always there* and *never in the w
 │  Engine A — Rody Shell       │        │  Engine B — Rody Daemon            │
 │  Tauri v2 · Rust · React 19  │        │  Python 3.14 (asyncio)             │
 │                              │        │                                    │
-│  transparent Win32 overlay   │  WS    │  wake-word + VAD ── STT ── TTS     │
-│  orb FSM (6 states)          │◄──────►│  AI gateway (64 providers)        │
-│  spotlight brackets          │ 127.0.0.1:7431                       │
-│  HUD cards + step strip      │        │  computer-use FSM · risk gate      │
-│  hotkey router (low-level)   │        │  memory · twin · proactive · cron  │
-│  SendInput unicode typer     │        │  MCP client · secret firewall      │
-│  frame ring / audio ring     │        │  AES-256-GCM credential vault      │
+│  transparent overlay + orb   │  WS    │  reflex router ── VAD ── STT       │
+│  6-state FSM + spotlight     │◄──────►│  dual brain (fast/deep)            │
+│  HUD cards + Command Center  │ 127.0.0.1:7431│  streaming TTS queue          │
+│  hotkey router · hibernate   │        │  AI gateway (64 providers)         │
+│  SendInput (tagged)          │        │  computer-use FSM · risk · yield   │
+│  human-presence detector     │        │  observer · memory · personas      │
+│  DXGI + pHash change gate    │        │  council · sandbox · skills        │
+│  frame/audio rings           │        │  MCP · cron · Telegram bridge      │
 └──────────────────────────────┘        └────────────────────────────────────┘
 ```
 
-**Why two processes.** Rust owns everything the OS treats as *latency*: hotkey delivery, overlay compositing, input injection, DXGI capture. Python owns everything the OS treats as *model*: Whisper, ONNX models, HTTP providers, SQLite. The seam is a localhost WebSocket with a per-launch bearer token — Engine B authenticates every frame; a browser page that discovers the port cannot join.
+**Why two processes.** Rust owns latency (hotkeys, compositing, input injection, capture). Python owns models (Whisper, ONNX, HTTP providers, SQLite). The seam is a localhost WebSocket with a per-launch bearer token. A page that discovers the port cannot join.
 
 ### 2.1 Wire protocol
 
-JSON envelopes over one WebSocket. Both directions use the same shape:
+JSON envelopes. Both directions use the same shape:
 
 ```json
-{ "v": 1, "id": "…", "type": "event.orb", "ts": 1765900000000, "payload": { } }
+{ "v": 1, "id": "…", "ts": 1765900000000, "type": "event.orb", "payload": { } }
 ```
 
-- `id` — monotonic-ish request id for `request`/`result` pairing; events omit it.
-- Every connection starts with `hello` → `hello.ack` carrying `{"token_ok": true, "protocol": 1}`. The server closes with code `4401` on a bad token, `4400` on a malformed handshake.
-- Binary frames are reserved for the audio ring (PCM16LE, 16 kHz, mono) and the frame ring (JPEG).
+- `id` pairs `request`/`result`; events omit it.
+- Connections begin `hello` → `hello.ack` (`{"token_ok": true, "protocol": 1}`). Bad token closes with `4401`, malformed handshake `4400`.
+- Binary frames carry the audio ring (PCM16LE 16 kHz mono) and the frame ring (JPEG).
+- Contract fixtures live in `examples/protocol_fixtures.json`; **Rust and Python tests parse the same file**, so the sides cannot drift.
+- v1 is frozen at first public release; additions before that are documented in the changelog at the bottom of this file.
 
-The canonical message table lives in `engine/src/protocol.rs` (serde-tagged enums) and `daemon/rody/bus.py` (dataclass mirrors). A Python test serialises every variant and a Rust test deserialises the same fixture, so the two sides cannot drift silently.
+Message types: `hello`, `hello.ack`, `event.orb`, `event.transcript`, `event.speech`, `event.step`, `event.spotlight`, `event.proactive`, `event.observation`, `event.yield`, `event.power`, `event.council`, `event.script`, `event.skill`, `event.memory`, `request`, `result`, `error`, `ping`.
 
 ### 2.2 Orb state machine
 
@@ -53,82 +58,148 @@ Six states exactly:
 
 | state | trigger | visual |
 |---|---|---|
-| `dormant` | boot, mute, idle > 90 s | slow breathing cyan arc |
-| `listening` | push-to-talk held, or wake-word hit | live FFT waveform ring |
+| `dormant` | boot, hibernate, mute, idle > 90 s | slow breathing cyan arc |
+| `listening` | push-to-talk, wake-word, auto-yield handoff | live FFT waveform ring |
 | `thinking` | request sent, first token pending | orbital telemetry rings |
 | `speaking` | TTS chunk playing | harmonic voice-pulse aura |
-| `acting` | automation step executing | amber trajectory reticle + step pill |
+| `acting` | automation step executing | amber reticle + step pill |
 | `nudge` | proactive engine fires | comet ripple, 8 s decay |
 
-Transitions are a closed graph validated in Rust: `dormant→listening`, `listening→thinking`, `thinking→speaking|acting|dormant`, `speaking→listening|dormant`, `acting→speaking|listening|dormant`, `nudge→listening|dormant`, plus self-loops. Anything else is rejected and logged — the HUD can never display an invented state.
+Edges: `dormant→listening|nudge`, `listening→thinking`, `thinking→speaking|acting|dormant`, `speaking→listening|dormant`, `acting→speaking|listening|dormant`, `nudge→listening|dormant`, plus self-loops. Illegal transitions are rejected in Rust and logged. Hibernate is a *power state* (§4.7), not an orb state; the HUD renders the dormant orb as a small sleeping dot while hibernating.
 
 ## 3. Engine A — Rust / Tauri shell
 
 ### 3.1 Overlay window
 
-- Frameless, always-on-top, transparent, per-monitor fullscreen; `WS_EX_TRANSPARENT` is applied and *lifted only* over live hit-test regions.
-- Hit regions are computed in Rust from orb geometry + open card rects (physical pixels, DPI-aware) and applied with `WM_NCHITTEST → HTCLIENT` vs `HTTRANSPARENT`. The browser never decides click-through: a compromised renderer must not be able to capture clicks.
-- Hotkeys use `RegisterHotKey` for the four global chords; `Esc` is additionally monitored by a low-level keyboard hook while automation is active so it aborts in < 20 ms without stealing focus.
+- Frameless, always-on-top, transparent, per-monitor fullscreen. `WS_EX_TRANSPARENT` is applied and lifted only over live hit regions.
+- Hit regions are computed in Rust from orb geometry + open card rects (physical px, DPI-aware) and applied via `WM_NCHITTEST` → `HTCLIENT`/`HTTRANSPARENT`. The renderer never decides click-through.
+- Hotkeys via `RegisterHotKey`: `Ctrl+Shift+Space` (push-to-talk), `Ctrl+Shift+X` (abort), `Ctrl+Shift+M` (mute/full pause), `Ctrl+Shift+K` (command bar), **`Ctrl+Alt+R` (hardware wake from hibernate — the only way out)**. `Esc` is observed by a low-level keyboard hook only while automation runs.
 
-### 3.2 Input injection
+### 3.2 Synthetic input tagging & physical auto-yield
 
-`SendInput` with `KEYEVENTF_UNICODE` for text (so Arabic and English type into *any* layout without corrupting modifiers), plus named virtual keys for chords. Typing is chunked at 64 UTF-16 code units; surrogate pairs are never split. Speed is configurable (`typing_cps`, default 40).
+- **All** synthetic mouse and keyboard events are sent through `SendInput` with `dwExtraInfo = RODY_SYNTHETIC_TAG` (a fixed 64-bit value). A keystroke or click without that tag is, by definition, human.
+- The shell runs a `WH_MOUSE_LL` hook and compares each event against the tag. While `automation == running`, the `HumanPresenceDetector` requires **either** ≥ 24 px of consecutive physical mouse displacement **or** any untagged key-down (modifier keys ignored). Detection **MUST** freeze the executor in < 15 ms: the executor loop checks `yield_requested` between every event batch and before each step; the orb moves `acting → listening`, the run state is `PAUSED_YIELD`, and a compact HUD card sprouts offering *Resume*, *Steer*, *Abort*.
+- Voice line on yield: *"لاحظت إنك حركت الماوس — في مشكلة ولا تحب تعدّل خطوة؟"* The detector is reset after 750 ms of human silence.
 
-### 3.3 Capture
+### 3.3 Input injection
 
-A `FrameSource` trait with a DXGI desktop-duplication implementation for the release build and an `EnumWindows`/`PrintWindow` fallback for single windows. Captures are JPEG-q70, downscaled so the long edge ≤ 1568 px (vision-model friendly), and stamped with monitor geometry so spotlight coordinates remain valid after a resolution change.
+`SendInput` with `KEYEVENTF_UNICODE` (Arabic and English into any layout), 64-unit batches that never split a surrogate pair (§`typing`), named VKs for chords. Synthetic events carry the tag from §3.2.
+
+### 3.4 Capture & continuous awareness
+
+- `FrameSource` trait: DXGI desktop duplication for release, `PrintWindow` fallback per window.
+- Frames are JPEG-q45-80 (adaptive), long edge ≤ 1568 px, stamped with monitor origin so spotlight coordinates survive resolution changes.
+- **pHash change gate:** every 1–3 s (configurable) the shell computes a 64-bit difference hash of the downscaled monitor image. Frames are uploaded to the daemon **only** when the Hamming distance from the last uploaded hash exceeds `threshold` (default 6), when the daemon explicitly requests a frame (user question / planned step / error watch), or never while hibernating/blindfolded. The gate is pure integer math and lives in `engine/src/capture.rs`.
 
 ## 4. Engine B — Python daemon
 
-### 4.1 Voice
+### 4.1 Voice — the call-like cascade
 
-- **VAD**: energy + zero-crossing gate in front of Silero VAD when `onnxruntime` is present; both expose the same `VoiceActivity` interface.
-- **Wake-word**: `openWakeWord` when installed; otherwise an ONNX-free acoustic matcher over Whisper-decoded short windows (documented as the fallback path, with its latency measured in the benchmark section).
-- **STT**: `faster-whisper` (`small` → `large-v3-turbo` auto-select by VRAM), CUDA FP16 with CPU INT8 fallback; a real call, never simulated.
-- **TTS**: three tiers with deterministic selection — `cloning` (Chatterbox Multilingual / XTTS-v2 with a 5 s reference clip), `streaming` (Piper / Kokoro-82M via sherpa-onnx, < 60 ms first audio), `online` (edge-tts `ar-EG-ShakirNeural`). Each tier is a real adapter; availability is probed at boot. The Arabic/English segmenter normalises digits, dates, and code identifiers before synthesis and emits sentence chunks ≤ 140 chars for streaming.
-- **Barge-in**: playback is an asyncio queue of PCM chunks; an interrupt event drains the queue and stops the sink within one 20 ms frame.
+Latency budget, measured at each seam (the daemon records spans and exposes them via `rody doctor` and the Command Center telemetry feed):
+
+| stage | budget | implementation |
+|---|---|---|
+| reflex router | **< 50 ms** | deterministic intent matcher, no model call |
+| VAD end-of-turn | 300–450 ms | Silero VAD when available, energy gate otherwise |
+| STT final | ~200–350 ms | `faster-whisper` small/large-v3-turbo, CUDA INT8 on RTX 4050 |
+| first LLM token | ~150–400 ms | `fast_voice` role (Groq / Cerebras / Gemini Flash / small Ollama) |
+| first sentence | immediate | token stream → sentence chunker (≤ 100 chars at `. ! ? ؟ ،`) |
+| first audio | ~60 ms after first sentence | streaming TTS tier |
+| **total to first audio** | **< 800 ms** | asserted by the pipeline's `LatencyLedger` on recorded spans |
+
+- **Reflex router (zero-LLM).** Arabic/English patterns for immediate OS commands: open/launch apps (*"افتح..."*, *"open …"*), volume (*"وطي الصوت"*, *"على الآخر"*), stop (*"استنى"*, *"stop"*), screenshot (*"اعمل سكرين شوت"*), hibernate (*"وضع السبات"*), full pause, mute, wake status. A match executes through the action bus without any network call and returns a spoken confirmation.
+- **Concurrent cascade.** The pipeline is an `asyncio` graph: audio frames flow into VAD continuously; on end-of-turn the STT task starts; the LLM request streams tokens; a sentence chunker pushes each finished sentence into the TTS queue while the next sentence is still generating. Sentence 1 speaks while sentence 2 is composed.
+- **Dual-speed brain.** `fast_voice` handles spoken conversation; `deep_worker` (a stronger model, background task) handles planning, code, and long research without blocking speech. The gateway supports both as first-class roles (§4.2).
+- **Barge-in.** Any interrupt event (voice word, orb click, hotkey) drains the TTS queue and stops the sink within one 20 ms frame; the LLM stream is cancelled.
 
 ### 4.2 AI gateway
 
-- Catalog of **64** providers as declarative records (endpoint, auth kind, credential env, locality, message dialect). `GET /providers` exposes it.
-- Per-role routing (`chat`, `vision`, `planner`, `summariser`) with fallback chains; each attempt is wrapped in a circuit breaker (5 failures / 60 s → open 120 s, half-open probe).
-- `429`/`5xx`/timeout classified into retryable vs terminal; retryable hops to the next model in the chain with jittered backoff.
-- Budget guard: daily token + request ceilings, persisted; exceeding raises `BudgetExhausted` instead of silently spending.
-- Keys live in an AES-256-GCM vault keyed by a master secret derived from the Windows Credential Manager entry `rody/master` (PBKDF2-SHA256, 600k iterations, per-record nonce). Plaintext keys never touch disk or logs; the redaction firewall scrubs `sk-…`, `ghp_…`, AWS keys, and the vault's own values from every outbound payload and log line.
+- Catalog of **64** providers as declarative records (endpoint, auth style, credential env, locality, dialect). `rody providers` and the Command Center list it.
+- Per-role routing (`fast_voice`, `deep_worker`, `chat`, `vision`, `planner`, `summariser`, `council`) with fallback chains; each attempt wrapped in a circuit breaker (5 failures / 60 s → open 120 s, half-open probe).
+- `429`/`5xx`/timeout classified retryable vs terminal; retryable hops to the next model with jittered backoff.
+- Budget guard: daily token + request ceilings persisted per day; exceeding raises `BudgetExhausted` instead of silently spending.
+- Keys live in an AES-256-GCM vault keyed by a master secret from Windows Credential Manager (`rody/master`; PBKDF2-SHA256, 600k iterations, per-record nonce). Plaintext keys never touch disk or logs; the redaction firewall scrubs `sk-…`, `ghp_…`, `AKIA…`, bearer tokens, private-key blocks and every registered vault value from outbound payloads and log lines.
 
-### 4.3 Computer-use
+### 4.3 Computer-use with physical auto-yield
 
-- Perception = UIAutomation tree (via `uiautomation` / `comtypes`, Windows-only) **plus** a Set-of-Mark annotated screenshot: numbered badges drawn over candidate rects, capped at 60 marks, filtered to interactive control types, deduplicated by IoU.
-- Action space: `click(mark)`, `type(text)`, `key(chord)`, `scroll`, `focus(window)`, `open(app)`, `wait`, `finish`. Every action carries a rationale string that is shown in the step strip.
-- FSM: `IDLE → PLANNING → STEP → PAUSED_STEER → RESUME → … → DONE|ABORTED`. Steering injects a user message into the planner context without losing step history.
-- Risk gate: `Green` (read-only, navigation), `Yellow` (typing, form submission — HUD confirmation card required unless "trust yellow" is set), `Red` (deletion, payment, credential fields, registry, shell). Red always confirms; the gate can never be disabled for Red.
-- Privacy blindfold: a title/URL/process guard halts capture instantly when a banking, password-manager, incognito, or `.env` window is focused; the orb switches to `dormant` + a mute glyph. Screen-capture privacy is enforced in Engine B *and* re-checked in Engine A before a frame leaves the process.
+- Perception = UIAutomation tree + Set-of-Mark annotated screenshot: numbered badges over interactive control rects, ≤ 60 marks, IoU ≥ 0.6 dedupe.
+- Actions: `click(mark)`, `type(text)`, `key(chord)`, `scroll`, `focus(window)`, `open(app)`, `wait`, `finish`. Every action carries a rationale shown in the step strip.
+- FSM: `IDLE → PLANNING → STEP → PAUSED_STEER | PAUSED_YIELD → … → DONE|ABORTED`. Steering injects a user message into the planner context without losing step history. Yield preserves the run and offers resume.
+- Risk gate: `Green` (read-only/navigation), `Yellow` (typing, submission — HUD confirmation unless "trust yellow"), `Red` (deletion, payment, credentials, registry, shell). Red always confirms; it cannot be disabled. Red actions remain impossible under hibernation.
+- Privacy blindfold halts capture when a banking/password/incognito/`.env` window is focused; the window title/process classifier is shared with Rust via `examples/privacy_cases.json`.
 
-### 4.4 Memory & twin
+### 4.4 Memory, twin and forgetting
 
-SQLite with FTS5 for episodic notes and a 384-dim vector column (cosine over ONNX MiniLM when available, deterministic hashed-trigram embedding as the offline fallback — both real vector spaces, no random scores). `USER_TWIN.json` is a plain, human-editable file (name, locale, tone, stack, goals, humour dial) mirrored from memory; the Memory Inspector can view, edit, pin, and delete every row.
+- SQLite + FTS5 for episodic notes, 384-dim vectors for semantic recall (ONNX MiniLM when available, deterministic hashed-trigram embedding otherwise — both real vector spaces).
+- **Continuous extractor.** An async pass after each turn (and after each automation run) extracts durable facts — preferences, stack, goals, habits, phrasing — via cheap rules plus an optional `deep_worker` call, then writes them to SQLite, `USER_TWIN.json` and a human-readable `USER_MEMORY.md`. Secret-bearing lines are skipped by the redactor before any write.
+- **Instant forget.** Voice (*"انسى الكلام ده"*, *"احذف آخر حاجة"*, *"بلاش تفتكر الحاجة دي"*) and HUD buttons (`Forget Last`, `Delete Entry`, `Incognito Turn`) hard-delete rows from SQLite, the vector index and the Markdown mirror. `Incognito Turn` suppresses writes for the rest of the conversation until toggled off.
 
-### 4.5 Proactive engine & cron
+### 4.5 Proactive engine, observer and cron
 
-Local heuristics — focus-shift duration, idle breaks, repeated identical error signatures, end-of-day summary window — evaluated *before* any LLM call; a nudge is emitted only when the heuristic threshold is crossed, the budget allows, Do-Not-Disturb is off, and a cooldown (≥ 10 min) has elapsed. Natural-language schedules ("كل يوم الساعة 9 الصبح…") are parsed by a real Arabic/English time parser into cron entries persisted with APScheduler semantics.
+- **Continuous observer** (§3.4) feeds a local `ScreenObserver` that computes change, error-signature persistence (same normalised error ≥ 90 s), and focus-shift/idle signals. **No LLM call happens until a local threshold is crossed**, then a `vision` or `chat` role evaluates a single compact prompt.
+- A nudge fires only when: heuristic threshold crossed, budget allows, Do-Not-Disturb off, not hibernating, and cooldown (≥ 10 min) elapsed. Nudges log to the history ledger even if dismissed.
+- Natural-language schedules (*"كل يوم الساعة 9 الصبح…"*, *"every monday at 10 pm"*) parse into cron entries with APScheduler semantics, persisted locally, and continue during hibernation.
 
 ### 4.6 MCP
 
-A stdio JSON-RPC MCP client (initialize → tools/list → tools/call) with servers declared in `mcp_servers.json`. Connectors ship for filesystem (root-scoped), web search/crawl, GitHub via `gh`, email via IMAP/SMTP, and calendar via ICS. Every connector routes results through the redaction firewall before they reach an LLM.
+A stdio JSON-RPC MCP client (initialize → tools/list → tools/call) with servers declared in `mcp_servers.json`. Connectors: filesystem (root-scoped), web search/crawl, GitHub via `gh`, email (IMAP/SMTP), calendar (ICS). Every result passes the redaction firewall before reaching an LLM.
+
+### 4.7 Power states — hibernate vs full pause
+
+| capability | ACTIVE | HIBERNATE | FULL_PAUSE |
+|---|---|---|---|
+| microphone / wake-word | on | **off** | **off** |
+| screen capture / observer | on | **off** | **off** |
+| proactive popups & speech | on | **off** | **off** |
+| automation | on | **off** (new runs refused) | **off** |
+| cron schedules | on | **on** (silent) | **off** |
+| MCP tasks | on | **on** (silent) | **off** |
+| background sandbox scripts | on | **on** (silent) | **off** |
+
+- `HIBERNATE` ("وضع السبات") is entered by voice, hotkey (`Ctrl+Shift+M`), orb menu, or tray. The orb shrinks to a sleeping dot. It can be exited **only** by the hardware hotkey `Ctrl+Alt+R` or the tray toggle — never by room speech, since the microphone is off.
+- `FULL_PAUSE` ("إيقاف مؤقت كامل") halts everything including schedules and sandboxes; it is exited by the same hotkey or the orb.
+- Forbidden transitions raise `PowerStateError`; the state is persisted so a crash restores it.
+
+### 4.8 Command Center & sandboxed background scripts
+
+- The Tauri app opens two windows: the transparent overlay and a **Command Center** (main window) that shows the live mind stream, telemetry spans, active plan and step strip, screen observations, memory writes, script runs, history, personas, and schedules. Hiding it never disturbs the orb.
+- **History ledger** (SQLite): every task, nudge, script run, cron output, and council session, searchable.
+- **Sandbox runner** (`daemon/rody/sandbox.py`): Rody may author, lint (syntax check) and execute Python / PowerShell / Node scripts **inside a workspace jail** with timeout, output caps, stripped environment, no network by default (Windows Firewall rule optional; the runner refuses `shell=True` escapes), live stdout/stderr streaming, `[Kill]` and `[Promote to Skill]`. Scripts run silently during hibernation.
+
+### 4.9 Personas & the audible council
+
+- `PERSONAS.json` defines unlimited personas: `id`, `name`, `gender`, `voice` (tier config: cloning reference clip / sherpa voice / edge speaker+pitch), `dialect_style`, `personality_prompt`, `role_specialty`, `color`.
+- Shipped personas: **Rody** (witty Egyptian co-pilot), **Ahmed** (calm security/architecture reviewer), **Nour** (creative strategist). Users create more in the Persona Studio.
+- **Council mode:** selected personas answer in parallel (one `council`-role call each, isolated contexts), then speak **sequentially** through the TTS queue — each with its own voice — while colour-coded bubbles accumulate in the HUD. A `council.topic` steers the debate; voice barge-in interrupts the current speaker and routes the user's remark into the next round. The orchestrator enforces turn order, per-persona token budget, and a hard stop.
+
+### 4.10 Skill forge (self-improving distillation)
+
+- When a multi-step run succeeds and is novel, the forge distils it into a `Skill`: `SKILL.md` (goal, preconditions, steps, risks, examples), `workflow.yaml` (typed steps), and a generated deterministic Python script for supported action types (click-by-name, type, key, wait). The script is syntax-checked and dry-run against the recorded UIA snapshot before being saved; failures demote the skill to "draft".
+- Future matching requests execute the deterministic workflow in one step, falling back to the planner on mismatch. Skills live in `<data>/skills/<slug>/`, are exportable, and can be imported from OpenClaw/Hermes-style `SKILL.md`.
+- `MEMORY.md` import/export maps to the memory store with provenance flags.
+
+### 4.11 Remote bridge (optional)
+
+An optional Telegram bridge long-polls with an AES-256-GCM-encrypted payload envelope and a per-device shared key. Allowed commands: `status`, `scripts`, `kill <id>`, `cron list`, `cron run <id>`, `logs <id>`, `hibernate`, `wake` (refused), `approve <id>`. Inbound messages are redacted before logging and rate-limited; unknown chats are rejected. The bridge ships disabled.
 
 ## 5. Non-goals (explicit)
 
 - No CAPTCHA solving, anti-bot evasion, or hidden capture of authentication/UAC surfaces. On such screens Rody pauses and hands control back.
 - No cloud audio streaming while idle.
-- No telemetry. Nothing leaves the machine except the LLM request you configured.
+- No telemetry. Nothing leaves the machine except the LLM request you configured and the bridge you enabled.
 
 ## 6. Testing contract
 
 | layer | runner | what is proven |
 |---|---|---|
-| Rust engine | `cargo test` | orb FSM graph, hit-test geometry, hotkey parsing, unicode typing plan, protocol codec |
-| Python | `pytest` | gateway routing/breaker/budget, vault round-trip + tamper detection, redaction, segmenter, state machine, risk gate, blindfold, memory, cron parser, proactive thresholds, MCP client against a scripted stdio server, WS bus auth + e2e |
-| React | `vitest` | orb state rendering, card layout, step strip controls, command bar focus, theme tokens |
+| Rust engine | `cargo test` | orb FSM, hit geometry, hotkeys incl. wake, tagged input, presence detector, typing, pHash gate, protocol codec |
+| Python | `pytest` | gateway routing/breaker/budget, vault tamper, redaction, segmenter, latency ledger, reflex router, state machine + yield, risk gate, blindfold parity, power matrix, memory + forget + extractor, cron parser, observer thresholds, MCP stdio, sandbox jail, personas/council, skill forge, bridge, bus auth + e2e |
+| React | `vitest` | orb states, cards, step strip, power menu, council bubbles, command center views, persona studio |
 | Types | `tsc --noEmit` | wire types match `protocol.ts` |
 
-Integration paths that need a GPU/browser (Whisper, TTS cloning, Playwright audit) are marked `@pytest.mark.hardware` and skipped unless `RODY_HARDWARE=1`.
+GPU/browser/microphone paths are marked `@pytest.mark.hardware` and skipped unless `RODY_HARDWARE=1`.
+
+## 7. Changelog
+
+- **v2 (this revision):** eight upgrades — call-like latency cascade with zero-LLM reflex router and dual-speed brain; tagged synthetic input with < 15 ms physical auto-yield; continuous pHash-gated screen awareness; distinct hibernate vs full-pause power states; Command Center with sandboxed scripts and history ledger; multi-persona audible council; continuous memory extraction with instant forget/incognito; skill forge, OpenClaw/Hermes interop and optional encrypted Telegram bridge.
+- **v1:** two-process topology, wire protocol, six-state orb, voice/AI/computer-use/memory/MCP contracts.
