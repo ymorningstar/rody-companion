@@ -557,6 +557,34 @@ mod tests {
     }
 
     #[test]
+    fn negative_and_zero_inputs_are_safe() {
+        let zero = Rect::new(0.0, 0.0, 0.0, 0.0);
+        assert_eq!(zero.padded(5.0), Rect::new(-5.0, -5.0, 10.0, 10.0));
+        let bounds = Rect::new(0.0, 0.0, 1.0, 1.0);
+        assert_eq!(to_sendinput_absolute(VirtualPoint { x: -50.0, y: 500.0 }, bounds), (0, 65535));
+        let empty = VirtualDesktop::new(vec![]);
+        assert!(empty.monitor_at(VirtualPoint { x: 0.0, y: 0.0 }).is_none());
+        assert_eq!(empty.bounds(), Rect::new(0.0, 0.0, 0.0, 0.0));
+        assert!(empty.logical_to_physical(&LogicalPoint { monitor: 9, x: 0.0, y: 0.0 }).is_none());
+    }
+
+    #[test]
+    fn hit_regions_reject_negative_and_empty_rects() {
+        let mut regions = HitRegions::new();
+        regions.push(Rect::new(10.0, 10.0, -20.0, -20.0));
+        regions.push(Rect::new(0.0, 0.0, 0.0, 10.0));
+        assert!(regions.is_empty());
+        assert_eq!(regions.nchittest_code(Point::new(0.0, 0.0)), HTTRANSPARENT);
+    }
+
+    #[test]
+    fn fit_long_edge_handles_degenerate_edges() {
+        assert_eq!(fit_long_edge(0, 100, 50), (1, 50));
+        assert_eq!(fit_long_edge(1, 1, 0), (1, 1));
+        assert_eq!(fit_long_edge(10_000, 1, 100), (100, 1));
+    }
+
+    #[test]
     fn dpi_scaling_maps_logical_to_physical() {
         let logical = Rect::new(10.0, 20.0, 100.0, 50.0);
         let physical = logical.scale(1.5);

@@ -116,7 +116,8 @@ impl FrameRing {
     /// A frame larger than the whole budget is dropped rather than punching a
     /// hole through the ring.
     pub fn push(&mut self, frame: Frame) -> bool {
-        if frame.jpeg.len() > self.budget_bytes {
+        // An empty payload is not a frame; a giant one cannot fit the budget.
+        if frame.jpeg.is_empty() || frame.jpeg.len() > self.budget_bytes {
             return false;
         }
         self.bytes += frame.jpeg.len();
@@ -387,6 +388,25 @@ mod tests {
         gate.observe(h, 0, false);
         assert!(matches!(gate.observe(h, 5, true), GateDecision::Upload { .. }));
         assert_eq!(gate.last_hash(), Some(h));
+    }
+
+    #[test]
+    fn zero_budget_ring_drops_everything_and_gate_handles_wraparound() {
+        let mut ring = FrameRing::new(0);
+        assert!(!ring.push(frame(1, 0, 0)));
+        assert!(ring.is_empty());
+        let mut gate = ChangeGate::new(6, 1_000);
+        let h = dhash64(&gradient(90, 80, 0), 90, 80);
+        gate.observe(h, u64::MAX, false);
+        assert!(matches!(gate.observe(h, 0, false), GateDecision::Skip { .. }));
+    }
+
+    #[test]
+    fn invalid_buffers_hash_to_zero_and_quality_is_clamped() {
+        assert_eq!(dhash64(&[0u8; 10], 9, 8), 0);
+        assert_eq!(dhash64(&[0u8; 100], 10, 5), 0);
+        assert!(adaptive_quality(0, 0, false) <= MAX_QUALITY);
+        assert!(adaptive_quality(8_000, 8_000, true) >= MIN_QUALITY);
     }
 
     #[test]

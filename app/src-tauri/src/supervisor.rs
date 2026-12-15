@@ -4,31 +4,35 @@
 //! ephemeral bus token in memory, finds (or bootstraps) Python, spawns
 //! `python -m rody serve` with no console window, restarts it once if it
 //! crashes, and kills it on exit. Ports and tokens are never shown in the UI.
+//!
+//! On a clean machine the venv does not exist yet. The supervisor then stays
+//! dormant — `spawn()` reports "setup required" instead of crash-looping —
+//! until the onboarding wizard finishes `bootstrap_runtime`.
 
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
-use std::time::Duration;
 
 use rand::distributions::{Alphanumeric, DistString};
 
 #[cfg(windows)]
 use std::os::windows::process::CommandExt;
 
-const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+pub const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 pub struct DaemonSupervisor {
     pub token: String,
     pub url: String,
     child: Mutex<Option<Child>>,
-    python: PathBuf,
     daemon_dir: PathBuf,
     data_dir: PathBuf,
     restarts: Mutex<u32>,
+    ready: AtomicBool,
 }
 
 impl DaemonSupervisor {
-    pub fn new(port: u16) -> Self {
+    pub fn new(port: u16, resource_dir: Option<PathBuf>) -> Self {
         let token = std::env::var("RODY_BUS_TOKEN")
             .ok()
             .filter(|value| !value.is_empty())
@@ -37,21 +41,43 @@ impl DaemonSupervisor {
         let data_dir = std::env::var("LOCALAPPDATA")
             .map(|base| PathBuf::from(base).join("Rody"))
             .unwrap_or_else(|_| std::env::temp_dir().join("rody"));
-        let python = find_python();
-        let daemon_dir = find_daemon_dir();
+        let executable = find_python();
+        let daemon_dir = find_daemon_dir(resource_dir);
+        // Dev checkouts can run with the system Python; an installed build
+        // waits for the one-click runtime bootstrap.
+        let ready = daemon_dir.join("rody").is_dir()
+            && (cfg!(debug_assertions)
+                || python_looks_like_venv(&executable)
+                || std::env::var("RODY_PYTHON").is_ok());
         Self {
             token,
             url,
             child: Mutex::new(None),
-            python,
             daemon_dir,
             data_dir,
             restarts: Mutex::new(0),
+            ready: AtomicBool::new(ready),
         }
     }
 
     pub fn paths(&self) -> (PathBuf, PathBuf) {
-        (self.python.clone(), self.daemon_dir.clone())
+        (find_python(), self.daemon_dir.clone())
+    }
+
+    pub fn is_ready(&self) -> bool {
+        self.ready.load(Ordering::SeqCst)
+    }
+
+    pub fn mark_ready(&self) -> Result<(), String> {
+        if !self.daemon_dir.join("rody").is_dir() {
+            return Err("daemon sources are missing from the installer resources".into());
+        }
+        self.ready.store(true, Ordering::SeqCst);
+        Ok(())
+    }
+
+    pub fn running(&self) -> bool {
+        self.child.lock().unwrap().is_some()
     }
 
     pub fn spawn(&self) -> Result<(), String> {
@@ -61,9 +87,12 @@ impl DaemonSupervisor {
         if self.daemon_dir.as_os_str().is_empty() {
             return Err("daemon sources not found; run `rody bootstrap` or set RODY_DAEMON_DIR".into());
         }
+        if !self.is_ready() {
+            return Err("Rody needs its one-click runtime first".into());
+        }
         let _ = std::fs::create_dir_all(self.data_dir.join("logs"));
         let log = std::fs::File::create(self.data_dir.join("logs").join("daemon.log")).ok();
-        let mut command = Command::new(&self.python);
+        let mut command = Command::new(find_python());
         command
             .arg("-m")
             .arg("rody")
@@ -73,6 +102,7 @@ impl DaemonSupervisor {
             .env("RODY_WS_PORT", self.url.rsplit(':').next().unwrap_or("7431"))
             .env("RODY_DATA_DIR", &self.data_dir)
             .env("PYTHONUTF8", "1")
+            .env("PYTHONIOENCODING", "utf-8")
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null());
@@ -91,6 +121,9 @@ impl DaemonSupervisor {
     }
 
     pub fn ensure_running(&self) {
+        if !self.is_ready() {
+            return;
+        }
         let mut guard = self.child.lock().unwrap();
         let exited = match guard.as_mut() {
             Some(child) => matches!(child.try_wait(), Ok(Some(_)) | Err(_)),
@@ -99,6 +132,7 @@ impl DaemonSupervisor {
         if exited {
             *guard = None;
             let mut restarts = self.restarts.lock().unwrap();
+            // One automatic restart; after that the tray/onboarding must act.
             if *restarts < 1 {
                 *restarts += 1;
                 drop(guard);
@@ -121,7 +155,11 @@ impl Drop for DaemonSupervisor {
     }
 }
 
-fn find_python() -> PathBuf {
+fn python_looks_like_venv(path: &Path) -> bool {
+    path.components().any(|part| part.as_os_str().eq_ignore_ascii_case("venv"))
+}
+
+pub fn find_python() -> PathBuf {
     if let Ok(explicit) = std::env::var("RODY_PYTHON") {
         return PathBuf::from(explicit);
     }
@@ -138,13 +176,20 @@ fn find_python() -> PathBuf {
     PathBuf::from("python")
 }
 
-fn find_daemon_dir() -> PathBuf {
+pub fn find_daemon_dir(resource_dir: Option<PathBuf>) -> PathBuf {
     if let Ok(explicit) = std::env::var("RODY_DAEMON_DIR") {
         return PathBuf::from(explicit);
     }
     let dev = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../daemon");
     if dev.join("rody").is_dir() {
         return dev;
+    }
+    if let Some(resources) = resource_dir {
+        for candidate in [resources.join("daemon"), resources.join("resources").join("daemon")] {
+            if candidate.join("rody").is_dir() {
+                return candidate;
+            }
+        }
     }
     let packaged = std::env::current_exe()
         .ok()
@@ -154,10 +199,4 @@ fn find_daemon_dir() -> PathBuf {
         return packaged;
     }
     PathBuf::new()
-}
-
-pub fn wait_for_ready(url: &str, timeout: Duration) -> bool {
-    // The daemon is Python; give it a moment instead of racing the first hello.
-    std::thread::sleep(timeout.min(Duration::from_millis(1200)));
-    !url.is_empty()
 }
