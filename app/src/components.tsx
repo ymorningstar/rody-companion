@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useState } from "react";
 import type { Annotation, CardAction, CouncilTurn, HudCard, Mark, OrbState, Persona, PowerState, StepEvent } from "./types";
 
 const STATE_LABEL: Record<OrbState, string> = {
@@ -70,7 +70,7 @@ export function HudCards({
       {cards.map((card) => (
         <article key={card.id} className={`hud-card card-${card.kind}`} data-risk={card.risk}>
           <header>
-            <span className="card-kind">{card.kind === "ghost" ? "معاينة · ghost" : card.kind}</span>
+            <span className="card-kind">{CARD_LABEL[card.kind] ?? "رودي"}</span>
             <h3>{card.title}</h3>
           </header>
           <p>{card.body}</p>
@@ -105,15 +105,15 @@ export function StepStrip({
   return (
     <div className="step-strip" role="group" aria-label="Computer-use steps">
       <div className="step-head">
-        <span className={`pill pill-${current.risk}`}>{current.risk}</span>
+        <span className={`pill pill-${current.risk}`}>{RISK_LABEL[current.risk] ?? current.risk}</span>
         <span>
-          خطوة {current.index + 1}/{current.total} · {runState ?? current.status}
+          خطوة {current.index + 1}/{current.total} · {RUN_LABEL[runState ?? current.status] ?? "شغالة"}
         </span>
       </div>
       <p className="step-action">
         <code>{current.action}</code> {current.rationale}
       </p>
-      {current.mark !== undefined && <span className="step-mark">mark #{current.mark}</span>}
+      {current.mark !== undefined && <span className="step-mark">العنصر {current.mark}</span>}
       <div className="step-dots">
         {steps.map((step, index) => (
           <i key={`${step.run_id}-${index}`} data-status={step.status} />
@@ -185,7 +185,7 @@ export function PowerMenu({
   return (
     <div className="power-menu" role="menu" aria-label="Rody power menu">
       <div className="power-state">
-        {POWER_LABEL[power]} · {listening}
+        {POWER_LABEL[power]} · {LISTEN_LABEL[listening] ?? "بالاسم بس"}
       </div>
       <button type="button" role="menuitem" onClick={() => onListening("ambient")} disabled={power !== "active"}>
         اسمعني طول الوقت
@@ -226,6 +226,28 @@ export function CouncilBubbles({ turns, active }: { turns: CouncilTurn[]; active
   );
 }
 
+const CARD_LABEL: Record<string, string> = {
+  voice: "رودي بيتكلم",
+  nudge: "اقتراح",
+  yield: "وقفت عشانك",
+  observation: "ملاحظة على الشاشة",
+  ghost: "معاينة قبل التنفيذ",
+  error: "مشكلة",
+};
+
+const RUN_LABEL: Record<string, string> = {
+  planning: "بيرتب الخطوات",
+  step: "بينفّذ",
+  paused_steer: "مستني تعديلك",
+  paused_yield: "وقفت عشانك",
+  ghost_review: "معاينة قبل التنفيذ",
+  done: "خلصت",
+  aborted: "اتلغت",
+};
+
+const RISK_LABEL: Record<string, string> = { green: "آمنة", yellow: "هتعدّل حاجة", red: "حساسة" };
+const LISTEN_LABEL: Record<string, string> = { ambient: "بيسمع كل الكلام", wake_word: "بالاسم بس", hibernate: "نايم" };
+
 export function Onboarding({
   onDone,
   onSetting,
@@ -233,6 +255,17 @@ export function Onboarding({
   onDoctor,
   onTestRoute,
   testResult,
+  providers = [
+    { id: "pollinations", name: "مجاني فوري — من غير مفتاح" },
+    { id: "groq", name: "Groq — سريع جداً" },
+    { id: "openai_api", name: "OpenAI" },
+    { id: "anthropic", name: "Anthropic" },
+    { id: "gemini", name: "Google Gemini" },
+    { id: "ollama", name: "موديل محلي على جهازك" },
+  ],
+  onConnect,
+  onBootstrap,
+  bootstrap,
 }: {
   onDone: () => void;
   onSetting: (key: string, value: unknown) => void;
@@ -240,93 +273,112 @@ export function Onboarding({
   onDoctor: () => void;
   onTestRoute: () => void;
   testResult: string;
+  providers?: Array<{ id: string; name: string }>;
+  onConnect?: (provider: string, key: string) => void;
+  onBootstrap?: () => void;
+  bootstrap?: { stage: string; percent: number } | null;
 }) {
   const [step, setStep] = useState(0);
-  const steps = useMemo(
-    () => [
-      {
-        title: "١ · اللغة والصوت",
-        body: (
-          <div className="wizard-grid">
-            <button type="button" onClick={() => onSetting("language", "ar-EG")}>
-              عربي (مصر)
-            </button>
-            <button type="button" onClick={() => onSetting("language", "en")}>
-              English
-            </button>
-            <button type="button" onClick={() => onSetting("tts_tier", "online")}>
-              سماعات (أوضح)
-            </button>
-            <button type="button" onClick={() => onSetting("tts_tier", "streaming")}>
-              سبيكر (echo guard)
-            </button>
-          </div>
-        ),
-      },
-      {
-        title: "٢ · جرّب مزود ذكاء",
-        body: (
-          <div className="wizard-grid">
-            <p>64 مزود BYOK. Pollinations شغال من غير مفتاح.</p>
-            <button type="button" onClick={onTestRoute}>
-              اختبر الاتصال
-            </button>
-            <pre>{testResult || "..."}</pre>
-          </div>
-        ),
-      },
-      {
-        title: "٣ · العتاد",
-        body: (
-          <div className="wizard-grid">
-            <button type="button" onClick={onDoctor}>
-              شغّل rody doctor
-            </button>
-            <p>
-              {doctor?.recommended_profile
-                ? `البروفايل المقترح: ${doctor.recommended_profile}`
-                : "لسه ما اتشغّلش."}
-            </p>
-          </div>
-        ),
-      },
-      {
-        title: "٤ · الخصوصية والبداية",
-        body: (
-          <div className="wizard-grid">
-            <button type="button" onClick={() => onSetting("blindfold_mode", "strict")}>
-              Blindfold صارم
-            </button>
-            <button type="button" onClick={() => onSetting("night_shift", true)}>
-              Night-shift gifts (اختياري)
-            </button>
-            <button type="button" onClick={() => onSetting("listening_mode", "wake_word")}>
-              بالاسم بس
-            </button>
-          </div>
-        ),
-      },
-    ],
-    [doctor, onDoctor, onSetting, onTestRoute, testResult],
-  );
+  const [provider, setProvider] = useState(providers[0]?.id ?? "pollinations");
+  const [key, setKey] = useState("");
+  const doctorSummary = doctor?.summary
+    ? `كارت الشاشة والميكروفون اتفحصوا · ${doctor.summary.ok ?? 0} حاجة جاهزة · الوضع المقترح: ${
+        doctor.recommended_profile === "high-vram" ? "أداء عالي" : doctor.recommended_profile === "cpu-gaming-lite" ? "خفيف للألعاب" : "متوازن"
+      }`
+    : "";
+  const steps = [
+    {
+      title: "١ · اللغة والصوت",
+      intro: "اختار لغة رودي وشكل السماع. تقدر تغيّرها في أي وقت.",
+      body: (
+        <div className="wizard-grid">
+          <button type="button" onClick={() => onSetting("language", "ar-EG")}>عربي (مصر)</button>
+          <button type="button" onClick={() => onSetting("language", "en")}>English</button>
+          <button type="button" onClick={() => onSetting("tts_tier", "online")}>سماعات الجهاز الخارجية (عزل تداخل الصوت)</button>
+          <button type="button" onClick={() => onSetting("tts_tier", "streaming")}>سماعات اللابتوب (منع صدى صوتي)</button>
+          <button type="button" onClick={() => onSetting("listening_mode", "wake_word")}>يناديني بالاسم</button>
+          <button type="button" onClick={() => onSetting("listening_mode", "ambient")}>يسمعني طول الوقت وبادر</button>
+        </div>
+      ),
+    },
+    {
+      title: "٢ · العقل الذكي",
+      intro: "وصل عقل رودي: مجاناً فوراً، أو بمفتاحك، أو موديل محلي على جهازك.",
+      body: (
+        <div className="wizard-grid">
+          <select aria-label="مزوّد العقل الذكي" value={provider} onChange={(event) => setProvider(event.target.value)}>
+            {providers.map((item) => (
+              <option key={item.id} value={item.id}>{item.name}</option>
+            ))}
+          </select>
+          <input aria-label="مفتاح التوصيل" placeholder="الصق المفتاح هنا (لو محتاج)" value={key} onChange={(event) => setKey(event.target.value)} />
+          <button type="button" onClick={() => onConnect?.(provider, key)} disabled={!onConnect || (!key && provider !== "pollinations" && provider !== "ollama")}>
+            احفظ المفتاح
+          </button>
+          <button type="button" onClick={onTestRoute}>اختبر الاتصال</button>
+          <span className={testResult ? "badge ok" : "badge"}>{testResult || "لسه ما اتجربش"}</span>
+        </div>
+      ),
+    },
+    {
+      title: "٣ · تجهيز الصوت والرؤية",
+      intro: "رودي بيشتغل محلياً. لو ناقص مكوّن، نجهزه بضغطة واحدة من غير ما تفتح أي شاشة سوداء.",
+      body: (
+        <div className="wizard-grid">
+          <button type="button" onClick={onDoctor}>فحص ذكي تلقائي لجهازك</button>
+          <p>{doctorSummary || "لسه ما اتفحصش — دوس الفحص."}</p>
+          <button type="button" onClick={onBootstrap} disabled={!onBootstrap}>تجهيز المكوّنات بضغطة واحدة</button>
+          {bootstrap && (
+            <div className="progress">
+              <div style={{ width: `${bootstrap.percent}%` }} />
+              <span>{bootstrap.stage}</span>
+            </div>
+          )}
+        </div>
+      ),
+    },
+    {
+      title: "٤ · الأسلوب والخصوصية",
+      intro: "إنت اللي بتحكم. كل خيار مشروح في سطر.",
+      body: (
+        <div className="wizard-toggles">
+          <label>
+            <input type="checkbox" defaultChecked onChange={(event) => onSetting("listening_mode", event.target.checked ? "ambient" : "wake_word")} />
+            <span>يسمعني طول الوقت ويبادر — وإلا يسمع بس لما أناديه</span>
+          </label>
+          <label>
+            <input type="checkbox" defaultChecked onChange={(event) => onSetting("blindfold_mode", event.target.checked ? "strict" : "relaxed")} />
+            <span>درع الخصوصية — يخفي الشاشة تلقائياً عند البنوك وكلمات السر</span>
+          </label>
+          <label>
+            <input type="checkbox" defaultChecked onChange={(event) => onSetting("ghost_mode", event.target.checked)} />
+            <span>معاينة خطواتي قبل التنفيذ — تشوف كل خطوة قبل ما تحصل</span>
+          </label>
+          <label>
+            <input type="checkbox" onChange={(event) => onSetting("night_shift", event.target.checked)} />
+            <span>مفاجآت الصبح — يجهزلك حاجة مفيدة وإنت نايم</span>
+          </label>
+          <label>
+            <input type="checkbox" onChange={(event) => onSetting("autostart", event.target.checked)} />
+            <span>يفتح مع الويندوز — يبقى معاك أول ما تدخل</span>
+          </label>
+        </div>
+      ),
+    },
+  ];
   const current = steps[step];
   return (
     <div className="wizard" role="dialog" aria-label="First-run setup">
       <div className="wizard-card">
         <h2>{current.title}</h2>
+        <p className="wizard-intro">{current.intro}</p>
         {current.body}
         <footer>
-          <button type="button" disabled={step === 0} onClick={() => setStep((s) => Math.max(0, s - 1))}>
-            رجوع
-          </button>
+          <button type="button" disabled={step === 0} onClick={() => setStep((s) => Math.max(0, s - 1))}>رجوع</button>
           {step < steps.length - 1 ? (
-            <button type="button" className="primary" onClick={() => setStep((s) => s + 1)}>
-              التالي
-            </button>
+            <button type="button" className="primary" onClick={() => setStep((s) => s + 1)}>التالي</button>
           ) : (
-            <button type="button" className="primary" onClick={onDone}>
-              يلا نبدأ
-            </button>
+            <button type="button" className="primary" onClick={onDone}>يلا نبدأ</button>
           )}
         </footer>
       </div>
