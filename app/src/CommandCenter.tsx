@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { CouncilBubbles, Onboarding, PersonaStudio, StepStrip } from "./components";
 import { mindLabel, SETTING_LABELS, t, type Lang } from "./i18n";
+import { ProviderStudio } from "./ProviderStudio";
 import type { Action } from "./state";
 import type { Persona, RodyState } from "./types";
 
@@ -453,7 +454,7 @@ export function CommandCenter({
                   <option value="voice">{t(lang, "settings.outputVoice")}</option>
                 </select>
               </label>
-              {Object.entries(config).filter(([key]) => !["ui_language", "speech_language", "language", "reply_output"].includes(key)).map(([key, value]) => (
+              {Object.entries(config).filter(([key]) => !["ui_language", "speech_language", "language", "reply_output", "routes"].includes(key)).map(([key, value]) => (
                 <label key={key} htmlFor={`setting-${key}`}>
                   <span>{SETTING_LABELS[key] ?? key}</span>
                   {typeof value === "boolean" ? (
@@ -539,6 +540,9 @@ export function CommandCenter({
               <input id="schedule-message" name="command" placeholder={t(lang, "settings.scheduleMessage")} aria-label={t(lang, "settings.scheduleMessage")} />
               <button type="submit">{t(lang, "settings.scheduleAdd")}</button>
             </form>
+            <h3>{t(lang, "providers.title")}</h3>
+            <ProviderStudio send={send} lang={lang} connected={state.connected} />
+
             {doctor && (
               <div className="doctor">
                 <p>{t(lang, doctor.recommended_profile === "high-vram" ? "settings.doctorHigh" : doctor.recommended_profile === "cpu-gaming-lite" ? "settings.doctorLite" : "settings.doctorBalanced")}</p>
@@ -556,6 +560,8 @@ export function CommandCenter({
       {!onboarded && (
         <Onboarding
           lang={lang}
+          send={send}
+          connected={state.connected}
           config={config}
           doctor={doctor as { summary?: Record<string, number>; recommended_profile?: string } | null}
           testResult={testResult}

@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { ProviderStudio } from "./ProviderStudio";
 import { t, type Lang } from "./i18n";
 import type { Annotation, CardAction, CouncilTurn, HudCard, Mark, OrbState, Persona, PowerState, StepEvent } from "./types";
 
@@ -231,10 +232,14 @@ export function CouncilBubbles({ turns, active, lang = "en" }: { turns: CouncilT
   );
 }
 
+type StudioSend = (method: string, params?: Record<string, unknown>) => Promise<unknown>;
+
 export function Onboarding({
   onDone,
   onSkip,
   onSetting,
+  send,
+  connected = false,
   config,
   doctor,
   onDoctor,
@@ -256,6 +261,8 @@ export function Onboarding({
   onDone?: (reason?: "skip" | "finish") => void;
   onSkip?: () => void;
   onSetting: (key: string, value: unknown) => void;
+  send?: StudioSend;
+  connected?: boolean;
   config?: Record<string, unknown>;
   doctor: { summary?: Record<string, number>; recommended_profile?: string } | null;
   onDoctor: () => void;
@@ -361,7 +368,9 @@ export function Onboarding({
     {
       title: t(lang, "onboarding.step2"),
       intro: t(lang, "onboarding.step2Intro"),
-      body: (
+      body: send ? (
+        <ProviderStudio send={send} lang={lang} compact connected={connected} />
+      ) : (
         <div className="wizard-grid">
           <select aria-label={t(lang, "onboarding.provider")} value={provider} onChange={(event) => setProvider(event.target.value)}>
             {providers.map((item) => (

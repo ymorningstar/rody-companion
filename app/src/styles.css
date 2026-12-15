@@ -1251,3 +1251,189 @@ pre {
   background: transparent;
   color: var(--muted);
 }
+
+/* ── provider studio & routing ───────────────────────────────────────────── */
+.provider-studio {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 12px;
+  background: var(--bg-panel-soft);
+}
+
+.provider-chips,
+.provider-actions,
+.provider-search,
+.fallback-add {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.provider-search input {
+  flex: 1;
+  min-width: 180px;
+}
+
+.provider-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(175px, 1fr));
+  gap: 6px;
+  max-height: 230px;
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 8px;
+  background: var(--bg-field);
+}
+
+.provider-studio.compact .provider-list {
+  max-height: 150px;
+}
+
+.provider-option {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  text-align: left;
+  font-size: 12px;
+  padding: 6px 8px;
+  background: transparent;
+  border-color: transparent;
+}
+
+.provider-option span {
+  font-size: 10px;
+  color: var(--muted);
+}
+
+.provider-option.selected,
+.provider-option[aria-selected="true"] {
+  border-color: var(--cyan);
+  background: var(--bg-panel);
+}
+
+.provider-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 12px;
+}
+
+.provider-panel label,
+.routing-builder label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.provider-panel input,
+.provider-panel select,
+.routing-builder select {
+  font-size: 12px;
+}
+
+.provider-note,
+.provider-hint {
+  margin: 0;
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--muted);
+}
+
+.provider-warning {
+  margin: 0;
+  font-size: 12px;
+  color: var(--amber);
+}
+
+.provider-status {
+  margin: 0;
+  font-size: 12px;
+  color: var(--mint);
+}
+
+.link-button {
+  align-self: flex-start;
+  padding: 2px 0;
+  border: none;
+  background: transparent;
+  color: var(--cyan);
+  font-size: 12px;
+}
+
+.provider-fallbacks summary {
+  cursor: pointer;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.routing-builder {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 12px;
+}
+
+.routing-mode {
+  display: flex;
+  gap: 14px;
+  flex-wrap: wrap;
+  font-size: 12px;
+}
+
+.routing-mode label {
+  flex-direction: row;
+  align-items: center;
+  gap: 6px;
+}
+
+.chain-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.chain-list li {
+  display: grid;
+  grid-template-columns: 92px 1fr auto auto auto;
+  align-items: center;
+  gap: 6px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 6px 8px;
+  font-size: 12px;
+}
+
+.chain-list li span {
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.chain-list li code {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.chain-list li button {
+  padding: 2px 7px;
+  font-size: 11px;
+}
+
+.chain-list li.empty {
+  display: block;
+  color: var(--muted);
+}
