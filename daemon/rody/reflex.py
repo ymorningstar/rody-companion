@@ -29,7 +29,6 @@ _NUM_WORDS = {
     "ساعة": 60,
     "ساعتين": 120,
     "ساعه": 60,
-    "ساعتين": 120,
     "دقيقة": 1,
     "دقيقه": 1,
     "دقايق": 1,
@@ -78,7 +77,7 @@ def parse_duration_minutes(text: str) -> int | None:
         factor = 1
         if unit in {"ساعة", "ساعه", "ساعات", "hour", "hours", "h"}:
             factor = 60
-        return max(1, int(round(amount * factor)))
+        return max(1, round(amount * factor))
     if "نص ساعه" in spoken or "نصف ساعه" in spoken:
         return 30
     if "ربع ساعه" in spoken:

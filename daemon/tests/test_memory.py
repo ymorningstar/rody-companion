@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-import json
-
 from rody.history import History
 from rody.memory.co_evolve import CoEvolution
 from rody.memory.embed import cosine, hashed_embedding, pack, unpack
@@ -9,7 +7,6 @@ from rody.memory.extractor import MemoryExtractor, extract
 from rody.memory.store import MemoryStore
 from rody.memory.twin import Twin
 from rody.redact import Redactor
-
 
 # ── embeddings ──────────────────────────────────────────────────────────────
 
@@ -20,7 +17,7 @@ def test_hashed_embeddings_are_real_vectors():
     assert len(a) == 384
     assert abs(cosine(a, hashed_embedding("vite dev server proxy error")) - 1.0) < 1e-6
     assert cosine(a, b) > cosine(a, c)
-    assert all(abs(x - y) < 1e-6 for x, y in zip(unpack(pack(a)), a))
+    assert all(abs(x - y) < 1e-6 for x, y in zip(unpack(pack(a)), a, strict=False))
 
 
 # ── store ───────────────────────────────────────────────────────────────────
@@ -56,7 +53,7 @@ def test_store_forget_purge_and_edit(tmp_path):
     mem = store(tmp_path)
     a = mem.add("fact one")
     b = mem.add("fact two about cats")
-    c = mem.add("fact three about cats")
+    mem.add("fact three about cats")
     assert mem.forget(a)
     assert mem.count() == 2
     assert mem.forget_last(1) == 1

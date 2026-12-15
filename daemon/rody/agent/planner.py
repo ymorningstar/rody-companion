@@ -10,8 +10,9 @@ from __future__ import annotations
 
 import json
 import re
+from collections.abc import Sequence
 from dataclasses import dataclass, field
-from typing import Any, Sequence
+from typing import Any
 
 from ..errors import RodyError
 from .risk import classify
@@ -74,7 +75,7 @@ def _validate(action: dict[str, Any], mark_ids: set[int] | None) -> PlannedActio
     if name == "click":
         mark = args.get("mark")
         try:
-            mark = int(mark)
+            mark = int(mark)  # type: ignore[arg-type]
         except (TypeError, ValueError) as exc:
             raise PlanError("click needs an integer mark") from exc
         if mark_ids is not None and mark not in mark_ids:

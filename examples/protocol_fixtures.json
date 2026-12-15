@@ -432,6 +432,21 @@
     }
   },
   {
+    "name": "event.shell_exec type_text",
+    "envelope": {
+      "v": 1,
+      "ts": 1765900000795,
+      "type": "event.shell_exec",
+      "payload": {
+        "command": "type_text",
+        "args": {
+          "text": "مرحبا يا يوسف",
+          "cps": 40
+        }
+      }
+    }
+  },
+  {
     "name": "ping",
     "envelope": {
       "v": 1,

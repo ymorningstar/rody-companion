@@ -9,11 +9,11 @@ cautious user turns on before letting Rody type anywhere.
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
-from typing import Callable, Sequence
 
-from ..bus import step as step_event
 from ..bus import spotlight
+from ..bus import step as step_event
 from ..errors import RiskBlocked
 from ..vision.marks import Mark
 from .planner import PlannedAction
@@ -64,17 +64,17 @@ class GhostRehearsal:
         for index, action in enumerate(actions):
             risk = action.risk or classify(action.action, text=str(action.args.get("text", "")), keys=str(action.args.get("keys", "")))
             plan.append(StepRecord(index=index, action=action.action, args=dict(action.args), risk=risk, rationale=action.rationale))
-        self.fsm.run.plan = plan
-        self.fsm.run.cursor = 0
+        self.fsm.run.plan = plan  # type: ignore[union-attr]
+        self.fsm.run.cursor = 0  # type: ignore[union-attr]
         outcome = GhostOutcome(run_id=run.run_id)
 
         for index, record in enumerate(plan):
-            if self.fsm.run.state in {ABORTED, "paused_steer", "paused_yield"}:
+            if self.fsm.run.state in {ABORTED, "paused_steer", "paused_yield"}:  # type: ignore[union-attr]
                 outcome.aborted = True
                 break
-            if self.fsm.run.state != "step":
+            if self.fsm.run.state != "step":  # type: ignore[union-attr]
                 break
-            self.fsm.run.cursor = index
+            self.fsm.run.cursor = index  # type: ignore[union-attr]
             if needs_confirmation(record.risk, trust_yellow=self.trust_yellow) and not self.confirm_red(
                 PlannedAction(record.action, record.args, record.rationale, record.risk)
             ):
@@ -114,7 +114,7 @@ class GhostRehearsal:
                 self.emit(spotlight(payload, ttl_ms=4000))
             if self.delay_s:
                 await asyncio.sleep(self.delay_s)
-            if self.fsm.run.state in {ABORTED, "paused_steer", "paused_yield"}:
+            if self.fsm.run.state in {ABORTED, "paused_steer", "paused_yield"}:  # type: ignore[union-attr]
                 outcome.aborted = True
                 break
             record.status = "done"
@@ -131,5 +131,5 @@ class GhostRehearsal:
                     mark=mark_value,
                 )
             )
-        self.fsm.run.cursor = min(outcome.steps_run + outcome.skipped, len(plan))
+        self.fsm.run.cursor = min(outcome.steps_run + outcome.skipped, len(plan))  # type: ignore[union-attr]
         return outcome

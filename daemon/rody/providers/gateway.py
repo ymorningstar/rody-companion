@@ -8,8 +8,9 @@ without a key.
 from __future__ import annotations
 
 import time
+from collections.abc import AsyncIterator, Callable, Mapping
 from dataclasses import dataclass, field
-from typing import Any, AsyncIterator, Callable, Mapping
+from typing import Any
 
 from ..config import Settings
 from ..errors import (
@@ -21,7 +22,7 @@ from ..redact import Redactor
 from .breaker import BreakerPool, CircuitBreaker
 from .budget import DailyBudget
 from .catalog import BY_ID, ProviderSpec
-from .transport import HttpResponse, Transport, UrllibTransport
+from .transport import Transport, UrllibTransport
 
 RETRYABLE_STATUSES = frozenset({408, 425, 429, 500, 502, 503, 504, 529})
 DEFAULT_MODELS = {
@@ -213,7 +214,7 @@ class Gateway:
             self.routes = {"chat": default, "fast_voice": list(default), "deep_worker": list(default)}
 
     def _chain(self, role: str) -> list[RouteEntry]:
-        if role in self.routes and self.routes[role]:
+        if self.routes.get(role):
             return self.routes[role]
         if "chat" in self.routes:
             return self.routes["chat"]

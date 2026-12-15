@@ -1,9 +1,9 @@
 from __future__ import annotations
 
 import json
+
 import pytest
 
-from conftest import EXAMPLES
 from rody.config import Settings
 from rody.errors import BudgetExhausted, ConfigError, NoProviderAvailable, ProviderError
 from rody.providers.breaker import BreakerPool, CircuitBreaker

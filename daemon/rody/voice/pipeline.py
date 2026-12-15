@@ -8,8 +8,8 @@ benchmark and `rody doctor` print.
 from __future__ import annotations
 
 import time
+from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
-from typing import AsyncIterator
 
 FIRST_AUDIO_BUDGET_MS = 800
 

@@ -8,7 +8,8 @@ scrubbed by exact match; well-known key shapes are scrubbed by pattern.
 from __future__ import annotations
 
 import re
-from typing import Any, Iterable
+from collections.abc import Iterable
+from typing import Any
 
 MASK = "[REDACTED]"
 
@@ -111,9 +112,7 @@ class Redactor:
         if any(pattern.search(line) for _name, pattern in _PATTERNS):
             return True
         match = _ASSIGNMENT.search(line)
-        if match and match.group(2).lower() not in {"true", "false", "none", "null"}:
-            return True
-        return False
+        return bool(match and match.group(2).lower() not in {"true", "false", "none", "null"})
 
 
 #: Module-level convenience for call sites that have nothing registered.

@@ -67,17 +67,17 @@ class CoEvolution:
     def mirror_style(self, text: str) -> str:
         """Update the twin's communication style from observed speech."""
         stats = self.measure_style(text)
-        if stats["words"] < 4:
+        if stats["words"] < 4:  # type: ignore[operator]
             return str(self.extractor.twin.data.get("communication_style", ""))
-        ratio = float(stats["arabic_ratio"])
+        ratio = float(stats["arabic_ratio"])  # type: ignore[arg-type]
         if ratio > 0.6:
             register = "Egyptian Arabic first"
         elif ratio < 0.25:
             register = "English first"
         else:
             register = "code-switching Arabic/English"
-        emoji_note = "uses light emoji" if stats["emoji"] > 0 else "no emoji"
-        style = f"{register}, {emoji_note}, {'short' if stats['avg_word_len'] < 5 else 'detailed'} phrasing"
+        emoji_note = "uses light emoji" if stats["emoji"] > 0 else "no emoji"  # type: ignore[operator]
+        style = f"{register}, {emoji_note}, {'short' if stats['avg_word_len'] < 5 else 'detailed'} phrasing"  # type: ignore[operator]
         return str(self.extractor.twin.update("communication_style", style))
 
     # ── forgetting ────────────────────────────────────────────────────────

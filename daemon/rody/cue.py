@@ -34,10 +34,7 @@ def synth_cue(kind: str, sample_rate: int = SAMPLE_RATE) -> bytes:
     samples = []
     for index in range(frames):
         phase = 2 * math.pi * frequency * index / sample_rate
-        if shape == "triangle":
-            value = 2 / math.pi * math.asin(math.sin(phase))
-        else:
-            value = math.sin(phase)
+        value = 2 / math.pi * math.asin(math.sin(phase)) if shape == "triangle" else math.sin(phase)
         # 3 ms fade at both ends removes clicks.
         fade = min(1.0, index / (sample_rate * 0.003), (frames - index) / (sample_rate * 0.003))
         samples.append(int(0.22 * value * max(0.0, fade) * 32767))

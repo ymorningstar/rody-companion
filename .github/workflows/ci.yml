@@ -1,0 +1,66 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  daemon:
+    name: daemon · pytest · ruff · mypy
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Install
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e "daemon[dev]"
+      - name: Ruff
+        run: ruff check daemon/rody daemon/tests
+      - name: Mypy
+        run: mypy daemon/rody --ignore-missing-imports
+      - name: Pytest
+        run: pytest daemon/tests -q
+
+  engine:
+    name: engine · cargo test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo test --manifest-path engine/Cargo.toml
+
+  shell:
+    name: shell · cargo check (Windows)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo check --manifest-path app/src-tauri/Cargo.toml
+
+  web:
+    name: web · vitest · tsc · build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+      - run: npm ci
+        working-directory: app
+      - run: npm run test
+        working-directory: app
+      - run: npx tsc --noEmit
+        working-directory: app
+      - run: npm run build
+        working-directory: app

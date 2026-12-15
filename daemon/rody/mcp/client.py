@@ -9,6 +9,7 @@ token cannot leak it into a prompt or a log.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import os
 from dataclasses import dataclass
@@ -151,8 +152,6 @@ class McpClient:
             self.process.terminate()
             await asyncio.wait_for(self.process.wait(), timeout=3.0)
         except (ProcessLookupError, TimeoutError):
-            try:
+            with contextlib.suppress(ProcessLookupError):
                 self.process.kill()
-            except ProcessLookupError:
-                pass
         self.process = None

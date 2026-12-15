@@ -3,8 +3,8 @@ from __future__ import annotations
 import json
 
 import pytest
-
 from conftest import EXAMPLES
+
 from rody.agent.planner import PlanError, build_messages, parse_plan
 from rody.agent.risk import GREEN, RED, YELLOW, classify, needs_confirmation
 from rody.agent.state_machine import (
@@ -20,10 +20,9 @@ from rody.agent.state_machine import (
 )
 from rody.redact import Redactor
 from rody.vision.blindfold import Blindfold
-from rody.vision.clipboard import ClipResult, ClipboardReader
+from rody.vision.clipboard import ClipboardReader
 from rody.vision.marks import UIElement, annotate_image, build_marks, legend
 from rody.vision.observer import ScreenObserver, normalize_error
-
 
 # ── blindfold parity ────────────────────────────────────────────────────────
 
@@ -64,7 +63,7 @@ def test_marks_filter_dedupe_cap_and_order():
     assert len(marks) == 3
     assert [m.id for m in marks] == [1, 2, 3]
     # Reading order: same row (y≈100) → x order Search(100) then Back(500), then Sign in.
-    assert [m.label for m in marks][0] == "Search"
+    assert next(m.label for m in marks) == "Search"
     assert "Search (edit)" in legend(marks)
     assert marks[0].as_payload()["rect"] == {"x": 100, "y": 100, "w": 300, "h": 40}
     assert marks[0].center == (250.0, 120.0)

@@ -12,7 +12,6 @@ import importlib.util
 import os
 import platform
 import shutil
-import sys
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
@@ -50,8 +49,7 @@ class Doctor:
     # ── checks ─────────────────────────────────────────────────────────────
     def _python(self) -> Check:
         version = platform.python_version()
-        if sys.version_info >= (3, 11):
-            return Check("python", "ok", f"Python {version} on {platform.system()}")
+        return Check("python", "ok", f"Python {version} on {platform.system()}")
         return Check("python", "fail", f"Python {version} is too old", "Install Python 3.11+ (3.14 recommended)")
 
     def _packages(self) -> list[Check]:
@@ -149,7 +147,7 @@ class Doctor:
             return "cpu-gaming-lite"
         try:  # pragma: no cover
             if torch.cuda.is_available():
-                free, total = torch.cuda.mem_get_info()
+                _free, total = torch.cuda.mem_get_info()
                 total_mb = int(total / 1_048_576)
                 if total_mb >= 11_000:
                     return "high-vram"

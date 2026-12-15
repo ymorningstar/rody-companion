@@ -69,6 +69,14 @@ def parse_reply(payload: dict[str, Any] | str) -> tuple[str, str]:
     plain string. Unknown moods degrade to neutral rather than failing speech.
     """
     if isinstance(payload, str):
+        stripped = payload.strip()
+        if stripped.startswith("{"):
+            try:
+                import json
+
+                return parse_reply(json.loads(stripped))
+            except ValueError:
+                return payload, "neutral"
         return payload, "neutral"
     if not isinstance(payload, dict):
         return "", "neutral"
@@ -123,7 +131,7 @@ def prepare(
         # If the only content was a marker, fall back to a soft neutral sound.
         if not spoken:
             spoken = "..."
-        params = dict(_PROSODY[mood])
+        params = dict(_PROSODY[mood])  # type: ignore[arg-type]
     return PreparedSpeech(text=spoken, mood=mood, tier=tier, params=params)
 
 

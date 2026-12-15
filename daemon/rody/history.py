@@ -67,7 +67,7 @@ class History:
             ),
         )
         self._conn.commit()
-        return int(cursor.lastrowid)
+        return int(cursor.lastrowid)  # type: ignore[arg-type]
 
     def _rows(self, rows) -> list[dict[str, Any]]:
         out = []

@@ -46,6 +46,7 @@ MESSAGE_TYPES = frozenset(
         "event.skill",
         "event.memory",
         "event.annotate",
+        "event.shell_exec",
         "request",
         "result",
         "error",
@@ -149,14 +150,7 @@ class Envelope:
         elif t == "event.script":
             if p.get("status") not in SCRIPT_STATUSES:
                 raise ProtocolError(f"bad script status {p.get('status')!r}")
-        elif t == "event.annotate":
-            annotations = p.get("annotations")
-            if not isinstance(annotations, list):
-                raise ProtocolError("annotations must be a list")
-            for item in annotations:
-                if not isinstance(item, dict) or item.get("shape") not in ANNOTATION_SHAPES:
-                    raise ProtocolError(f"bad annotation {item!r}")
-        elif t == "event.annotate":
+        elif t == "event.annotate" or t == "event.annotate":
             annotations = p.get("annotations")
             if not isinstance(annotations, list):
                 raise ProtocolError("annotations must be a list")
@@ -169,9 +163,8 @@ class Envelope:
         elif t == "request":
             if not isinstance(p.get("method"), str) or not p["method"]:
                 raise ProtocolError("request needs a method")
-        elif t == "result":
-            if "ok" not in p:
-                raise ProtocolError("result needs ok")
+        elif t == "result" and "ok" not in p:
+            raise ProtocolError("result needs ok")
 
     @property
     def kind(self) -> str:
@@ -386,6 +379,13 @@ def annotate(annotations: list[dict[str, Any]], *, clear: bool = False, sticky: 
     if not prepared and not clear:
         raise ProtocolError("annotate needs at least one shape or clear=true")
     return Envelope("event.annotate", {"annotations": prepared, "clear": clear, "sticky": sticky})
+
+
+def shell_exec(command: str, args: dict[str, Any] | None = None) -> Envelope:
+    """Ask the native shell to perform a tagged Win32 action."""
+    if not command:
+        raise ProtocolError("shell_exec needs a command")
+    return Envelope("event.shell_exec", {"command": command, "args": args or {}})
 
 
 def request(method: str, params: dict[str, Any] | None = None, id: str | None = None) -> Envelope:

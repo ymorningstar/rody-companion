@@ -1,10 +1,10 @@
 from __future__ import annotations
 
-import asyncio
 import math
 
 import pytest
 
+from rody.errors import PowerStateError
 from rody.listening import AmbientSignal, ListeningController
 from rody.power import ACTIVE, FULL_PAUSE, HIBERNATE, PowerController
 from rody.reflex import ReflexRouter, confirmation_for, parse_duration_minutes
@@ -15,7 +15,6 @@ from rody.voice.segmenter import Chunk, detect_lang, normalize, split_sentences
 from rody.voice.tts import AudioChunk, Speaker, probe_engines, select_tier
 from rody.voice.vad import EnergyVad, rms
 from rody.voice.wake import WakeMatcher, normalize_speech
-
 
 # ── segmenter ────────────────────────────────────────────────────────────────
 
@@ -311,12 +310,12 @@ def test_power_matrix_and_wake_rules(tmp_path):
     power.enter(HIBERNATE, by="voice")
     assert not power.allows("mic") and not power.allows("capture")
     assert power.allows("cron") and power.allows("sandbox") and power.allows("mcp")
-    with pytest.raises(Exception):
+    with pytest.raises(PowerStateError):
         power.enter(ACTIVE, by="voice")
     assert power.wake("hotkey") == ACTIVE
     power.enter(FULL_PAUSE, by="hotkey")
     assert not any(power.allows(c) for c in ("mic", "capture", "cron", "mcp", "sandbox"))
-    with pytest.raises(Exception):
+    with pytest.raises(PowerStateError):
         power.wake("voice")
     # Persistence restores the sleeping state after a crash.
     power.enter(HIBERNATE, by="voice")

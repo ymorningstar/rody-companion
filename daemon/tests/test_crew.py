@@ -8,10 +8,10 @@ from types import SimpleNamespace
 import pytest
 
 from rody.council import Council
+from rody.errors import SkillError
 from rody.orchestrator import AVENUES, Orchestrator, heuristic_plan
 from rody.personas import Persona, PersonaRegistry, new_persona
 from rody.self_evolve import Gift, NightShiftExplorer, SelfEvolution
-
 
 # ── personas ────────────────────────────────────────────────────────────────
 
@@ -51,12 +51,13 @@ def test_persona_validation():
 # ── council ─────────────────────────────────────────────────────────────────
 
 class FakeGateway:
-    def __init__(self):
+    def __init__(self, delay: float = 0.001):
         self.calls = 0
+        self.delay = delay
 
     async def chat(self, role, messages, max_tokens=100):
         self.calls += 1
-        await asyncio.sleep(0.01)
+        await asyncio.sleep(self.delay)
         system = messages[0]["content"]
         name = "Rody" if "You are Rody" in system else "Ahmed" if "You are Ahmed" in system else "Nour"
         return SimpleNamespace(text=json.dumps({"spoken_reply": f"{name}: رأيي في الموضوع", "mood": "playful"}))
@@ -91,9 +92,9 @@ async def test_council_turns_parallel_think_sequential_speak():
 
 async def test_council_barge_in_stops_mid_debate():
     speaker = FakeSpeaker()
-    council = Council(PersonaRegistry(), FakeGateway(), speaker)
+    council = Council(PersonaRegistry(), FakeGateway(delay=0.05), speaker)
     task = asyncio.create_task(council.run("topic", ["rody", "ahmed", "nour"], rounds=3))
-    await asyncio.sleep(0.05)
+    await asyncio.sleep(0.06)
     council.barge_in()
     turns = await task
     assert council.interrupted
@@ -235,5 +236,5 @@ async def test_self_evolution_rolls_back_on_red(tmp_path):
 
 async def test_self_evolution_rejects_path_escape(tmp_path):
     evo = SelfEvolution(tmp_path / "repo", lambda cmd: asyncio.sleep(0, result=(True, "")), gates=[])
-    with pytest.raises(Exception):
+    with pytest.raises(SkillError):
         await evo.propose("escape", {"../outside.py": "x = 1\n"})

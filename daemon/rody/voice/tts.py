@@ -12,11 +12,12 @@ Rody never reacts to its own voice.
 
 from __future__ import annotations
 
-import asyncio
 import array
+import asyncio
 import time
+from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
-from typing import Any, AsyncIterator, Protocol
+from typing import Any, Protocol
 
 from ..errors import EngineUnavailable
 from ..tts_router import prepare
@@ -240,13 +241,13 @@ class SoundDeviceSink:
             raise EngineUnavailable("sounddevice is not installed") from exc
         self._sd = sd
         self._stream = sd.OutputStream(samplerate=rate, channels=1, dtype="int16")
-        self._stream.start()
+        self._stream.start()  # type: ignore[attr-defined]
 
     def write(self, data: bytes, mime: str) -> None:  # pragma: no cover
         self._ensure(24000)
         pcm = array.array("h")
         pcm.frombytes(data[: len(data) - (len(data) % 2)])
-        self._stream.write(pcm)
+        self._stream.write(pcm)  # type: ignore[attr-defined]
 
     def stop(self) -> None:  # pragma: no cover
         if self._stream is not None:

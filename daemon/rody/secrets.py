@@ -9,6 +9,7 @@ Order of preference:
 
 from __future__ import annotations
 
+import contextlib
 import ctypes
 import hashlib
 import os
@@ -131,10 +132,8 @@ def _key_file(data_dir: Path) -> MasterSecret:
             return MasterSecret(_hash(raw), "keyfile", "vault key is a local file; Credential Manager was unavailable")
     raw = secrets.token_bytes(32)
     path.write_bytes(raw)
-    try:
+    with contextlib.suppress(OSError):  # pragma: no cover
         os.chmod(path, 0o600)
-    except OSError:  # pragma: no cover
-        pass
     return MasterSecret(_hash(raw), "keyfile", "vault key is a local file; Credential Manager was unavailable")
 
 

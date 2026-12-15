@@ -11,8 +11,9 @@ import json
 import threading
 import urllib.error
 import urllib.request
+from collections.abc import AsyncIterator, Mapping
 from dataclasses import dataclass, field
-from typing import Any, AsyncIterator, Mapping, Protocol
+from typing import Any, Protocol
 
 from ..errors import ProviderError
 
@@ -94,7 +95,7 @@ class UrllibTransport:
         timeout: float = 60.0,
     ) -> AsyncIterator[str]:
         loop = asyncio.get_event_loop()
-        queue: asyncio.Queue[str | None | BaseException] = asyncio.Queue()
+        queue: asyncio.Queue[str | BaseException | None] = asyncio.Queue()
         request_headers = {"User-Agent": self.user_agent, "Content-Type": "application/json"}
         request_headers.update(headers)
         data = json.dumps(body, ensure_ascii=False).encode("utf-8")

@@ -109,11 +109,11 @@ class OnnxEmbedder:
 
     def embed(self, text: str) -> list[float]:  # pragma: no cover - model path
         self._load()
-        encoded = self._tokenizer.encode(text)
+        encoded = self._tokenizer.encode(text)  # type: ignore[attr-defined]
         ids = self._np.array([encoded.ids], dtype=self._np.int64)
         mask = self._np.array([encoded.attention_mask], dtype=self._np.int64)
         types = self._np.zeros_like(ids)
-        outputs = self._session.run(None, {"input_ids": ids, "attention_mask": mask, "token_type_ids": types})
+        outputs = self._session.run(None, {"input_ids": ids, "attention_mask": mask, "token_type_ids": types})  # type: ignore[attr-defined]
         vec = outputs[0][0]
         norm = float(self._np.linalg.norm(vec))
         return (vec / norm).tolist() if norm else vec.tolist()

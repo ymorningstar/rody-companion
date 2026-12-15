@@ -216,17 +216,20 @@ pub struct DefaultBindings {
     pub wake: Hotkey,
     /// Draw-to-ask whiteboard mode.
     pub draw_board: Hotkey,
+    /// Voice dictation into the focused field.
+    pub dictation: Hotkey,
 }
 
 impl Default for DefaultBindings {
     fn default() -> Self {
         Self {
-            push_to_talk: Hotkey::parse("Ctrl+Shift+Space").unwrap(),
+            push_to_talk: Hotkey::parse("Ctrl+Alt+X").unwrap(),
             abort: Hotkey::parse("Ctrl+Shift+X").unwrap(),
             mute: Hotkey::parse("Ctrl+Shift+M").unwrap(),
             command_bar: Hotkey::parse("Ctrl+Shift+K").unwrap(),
             wake: Hotkey::parse("Ctrl+Alt+R").unwrap(),
             draw_board: Hotkey::parse("Ctrl+Shift+D").unwrap(),
+            dictation: Hotkey::parse("Ctrl+Alt+D").unwrap(),
         }
     }
 }
@@ -239,9 +242,10 @@ pub const HK_MUTE: i32 = 3;
 pub const HK_COMMAND_BAR: i32 = 4;
 pub const HK_WAKE: i32 = 5;
 pub const HK_DRAW_BOARD: i32 = 6;
+pub const HK_DICTATION: i32 = 7;
 
 impl DefaultBindings {
-    pub fn as_list(&self) -> [(i32, Hotkey, &'static str); 6] {
+    pub fn as_list(&self) -> [(i32, Hotkey, &'static str); 7] {
         [
             (HK_PUSH_TO_TALK, self.push_to_talk, "push-to-talk"),
             (HK_ABORT, self.abort, "abort-all"),
@@ -249,6 +253,7 @@ impl DefaultBindings {
             (HK_COMMAND_BAR, self.command_bar, "command-bar"),
             (HK_WAKE, self.wake, "wake-from-hibernate"),
             (HK_DRAW_BOARD, self.draw_board, "draw-board"),
+            (HK_DICTATION, self.dictation, "voice-dictation"),
         ]
     }
 }
@@ -331,6 +336,9 @@ mod tests {
         assert_eq!(b.abort.canonical(), "Ctrl+Shift+X");
         assert_eq!(b.wake.canonical(), "Ctrl+Alt+R");
         assert_eq!(b.draw_board.canonical(), "Ctrl+Shift+D");
+        assert_eq!(b.push_to_talk.canonical(), "Ctrl+Alt+X");
+        assert_eq!(b.dictation.canonical(), "Ctrl+Alt+D");
+        assert_ne!(b.push_to_talk, b.abort);
         // The wake chord must not collide with any other binding.
         assert_ne!(b.wake, b.push_to_talk);
         assert_ne!(b.wake, b.abort);

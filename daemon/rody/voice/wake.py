@@ -83,7 +83,7 @@ class OpenWakeWordDetector:
         import numpy as np
 
         audio = np.frombuffer(frame, dtype=np.int16)
-        scores = self._model.predict(audio)
+        scores = self._model.predict(audio)  # type: ignore[attr-defined]
         return max(scores.values()) if scores else 0.0
 
     def hit(self, frame: bytes) -> bool:  # pragma: no cover - model path

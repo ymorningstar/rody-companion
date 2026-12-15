@@ -1035,3 +1035,18 @@ pre {
   color: var(--danger);
   border-color: #ff7a9055;
 }
+
+.remote-card {
+  display: flex;
+  gap: 16px;
+  align-items: center;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  padding: 14px;
+  background: #08111d99;
+  margin-bottom: 16px;
+}
+.remote-qr svg { width: 132px; height: 132px; border-radius: 12px; }
+.remote-meta { display: flex; flex-direction: column; gap: 6px; font-size: 12px; color: var(--muted); }
+.remote-meta strong { color: var(--cyan); font-size: 14px; }
+.remote-meta code { font-size: 11px; word-break: break-all; }

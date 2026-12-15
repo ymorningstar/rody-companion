@@ -8,7 +8,9 @@ the Tauri shell.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
+from dataclasses import asdict
 from typing import Any
 
 from . import bus
@@ -33,14 +35,21 @@ from .providers.catalog import BY_ID
 from .providers.gateway import Gateway
 from .redact import Redactor
 from .reflex import ReflexRouter, confirmation_for, parse_duration_minutes
+from .remote import RemoteApp
 from .sandbox import Sandbox
 from .secrets import master_secret
 from .settings_live import LiveConfig, update_setting
+from .talk_stream import TalkStreamer
+from .tts_router import parse_reply
 from .vault import Vault
 from .vision.blindfold import Blindfold
+from .vision.clipboard import ClipboardReader
+from .vision.forms import FormField, plan_form
+from .vision.framing import VideoWindow, aspect_of, resize_for_vision
 from .vision.marks import Mark
 from .vision.observer import ScreenObserver
 from .vision.region import RegionRequest
+from .voice.loop import VoiceLoop
 
 CLOSE_MALFORMED = bus.CLOSE_MALFORMED
 CLOSE_UNAUTHORIZED = bus.CLOSE_UNAUTHORIZED
@@ -71,11 +80,11 @@ class RodySession:
         self.settings = settings
         self.redactor = redactor or Redactor()
         self.gateway = gateway or Gateway(settings=settings, redactor=self.redactor)
-        self.memory = memory or MemoryStore(settings.db_path)
+        self.memory = memory or MemoryStore(settings.db_path)  # type: ignore[arg-type]
         self.twin = twin or Twin(data / "USER_TWIN.json")
         self.extractor = extractor or MemoryExtractor(self.memory, self.twin, redactor=self.redactor, memory_md=data / "USER_MEMORY.md")
         self.power = power or PowerController(path=data / "power.json")
-        self.listening = listening or ListeningController(config.listening_mode if config else "wake_word")
+        self.listening = listening or ListeningController(config.listening_mode if config else "wake_word")  # type: ignore[attr-defined]
         self.observer = observer or ScreenObserver(threshold=settings.screen_threshold)
         self.fsm = fsm or AgentFSM()
         self.history = history or History(data / "history.db")
@@ -100,6 +109,9 @@ class RodySession:
         self.vault = None
         self.scheduler_interval_s = 2.0
         self.alert_queue: list[dict[str, Any]] = []
+        self.remote: RemoteApp | None = None
+        self._active_marks: dict[str, Any] = {}
+        self.voice: VoiceLoop | None = None
         self.outbox: list[Envelope] = []
         #: When the WebSocket server is attached, events are pushed the moment
         #: they happen instead of waiting for the request to finish.
@@ -110,10 +122,8 @@ class RodySession:
         self.outbox.append(env)
         sink = self.event_sink
         if sink is not None:
-            try:
+            with contextlib.suppress(Exception):  # pragma: no cover - transport teardown
                 sink(env)
-            except Exception:  # pragma: no cover - transport teardown
-                pass
 
     def _drain(self) -> list[Envelope]:
         events, self.outbox = self.outbox, []
@@ -190,15 +200,143 @@ class RodySession:
             self.emit(bus.memory("forgotten", removed))
         return {"matched": True, "intent": intent.name, "args": intent.args, "speak": confirmation_for(intent)}
 
+    def _resolve_mark(self, element_id: str) -> dict | None:
+        marks = self._active_marks or {}
+        rect = marks.get(str(element_id))
+        return rect
+
     async def _m_chat_send(self, params: dict[str, Any]) -> dict[str, Any]:
         if not self._power_allows("mic"):
             raise RodyError("Rody is hibernating", hint="Press Ctrl+Alt+R to wake")
         text = str(params.get("text", "")).strip()
         role = str(params.get("role", "fast_voice"))
-        result = await self.gateway.chat(role, [{"role": "user", "content": text}], max_tokens=int(params.get("max_tokens", 400)))
+        persona_id = str(params.get("persona", "rody"))
+        try:
+            persona = self.registry.get(persona_id)
+        except KeyError:
+            persona = self.registry.get("rody")
+        self._active_marks = {
+            str(item.get("id")): item.get("rect")
+            for item in (params.get("marks") or [])
+            if isinstance(item, dict) and item.get("id") is not None
+        }
+        facts = self.memory.search(text, limit=4)
+        context = "\n".join(f"- {fact['text']}" for fact in facts)  # type: ignore[attr-defined]
+        style = str(self.twin.data.get("communication_style", ""))
+        history = [m for m in (params.get("history") or []) if isinstance(m, dict) and m.get("content")][-10:]
+        messages = [
+            {"role": "system", "content": persona.personality_prompt},
+            {"role": "system", "content": f"User style: {style}\nKnown context:\n{context or '(none)'}"},
+            *[{"role": str(m.get("role", "user")), "content": str(m.get("content", ""))} for m in history],
+            {"role": "user", "content": text},
+        ]
+        self.emit(bus.orb("thinking", "chat"))
+        result = await self.gateway.chat(role, messages, max_tokens=int(params.get("max_tokens", 400)))
+        spoken, mood = parse_reply(result.text)
+        if not spoken:
+            spoken = result.text
+        streamer = TalkStreamer(self._resolve_mark)
+        annotations: list[dict[str, Any]] = []
+        parts: list[str] = []
+        for event in streamer.feed(spoken) + streamer.flush():
+            if event.kind == "speech":
+                parts.append(event.text)
+            elif event.annotation:
+                annotations.append(event.annotation)
+        cleaned = " ".join(part.strip() for part in parts if part.strip()).strip() or spoken
+        if annotations:
+            self.emit(bus.annotate(annotations, ttl_ms=int(params.get("annotation_ttl_ms", 8000))))
+        self.emit(bus.speech("chunk", cleaned[:500], persona=persona.id))
+        self.emit(bus.orb("speaking", "reply"))
         self.extractor.absorb(text, source="user")
-        self.history.record("task", text[:80] or "chat", body=result.text[:400], status="done")
-        return {"text": result.text, "provider": result.provider, "model": result.model, "usage_tokens": result.usage_tokens}
+        self.history.record("task", text[:80] or "chat", body=cleaned[:400], status="done")
+        return {
+            "text": cleaned,
+            "mood": mood,
+            "persona": persona.id,
+            "provider": result.provider,
+            "model": result.model,
+            "usage_tokens": result.usage_tokens,
+            "annotations": len(annotations),
+        }
+
+    async def _m_forms_plan(self, params: dict[str, Any]) -> dict[str, Any]:
+        fields = [
+            FormField(
+                name=str(item.get("name", "")),
+                label=str(item.get("label", "")),
+                field_type=str(item.get("field_type", "text")),
+                required=bool(item.get("required", True)),
+            )
+            for item in (params.get("fields") or [])
+            if isinstance(item, dict)
+        ]
+        facts = {str(key): str(value) for key, value in dict(params.get("facts") or {}).items()}
+        facts.update({key: value for key, value in self.twin.data.items() if isinstance(value, str) and value})
+        plan = plan_form(fields, facts)
+        return {**asdict(plan), "ready": plan.ready, "narration": plan.narration()}
+
+    async def _m_video_context(self, params: dict[str, Any]) -> dict[str, Any]:
+        window = VideoWindow(now_s=float(params.get("now_s", 0)), seconds=float(params.get("seconds", 30)))
+        segments = [
+            (float(item[0]), float(item[1]), str(item[2]))
+            for item in (params.get("segments") or [])
+            if isinstance(item, (list, tuple)) and len(item) >= 3
+        ]
+        kept = window.filter(segments)
+        return {"label": window.label(), "segments": [list(item) for item in kept]}
+
+    async def _m_vision_frame(self, params: dict[str, Any]) -> dict[str, Any]:
+        width = int(params.get("width", 0))
+        height = int(params.get("height", 0))
+        resized = resize_for_vision(width, height, int(params.get("max_edge", 1568)))
+        return {"width": resized[0], "height": resized[1], "aspect": aspect_of(width, height)}
+
+    async def _m_council_run(self, params: dict[str, Any]) -> dict[str, Any]:
+        from .council import Council
+
+        council = Council(self.registry, self.gateway)
+        turns = await council.run(
+            str(params.get("topic", "")),
+            [str(p) for p in (params.get("personas") or ["rody", "ahmed", "nour"])],
+            rounds=max(1, min(3, int(params.get("rounds", 1)))),
+            on_event=lambda payload: self.emit(bus.Envelope("event.council", payload)),
+        )
+        return {"turns": [{"persona": turn.persona_id, "name": turn.name, "text": turn.text, "mood": turn.mood} for turn in turns]}
+
+    async def _m_clipboard_read(self, params: dict[str, Any]) -> dict[str, Any]:
+        reader = ClipboardReader(self.blindfold, self.redactor)
+        result = reader.read(str(params.get("title", "")), str(params.get("process", "")))
+        return {"allowed": result.allowed, "text": result.text, "reason": result.reason, "redactions": result.redactions}
+
+    async def _m_memory_list(self, params: dict[str, Any]) -> dict[str, Any]:
+        return {"rows": self.memory.list(kind=params.get("kind"), limit=int(params.get("limit", 50)))}
+
+    async def _m_twin_get(self, _params: dict[str, Any]) -> dict[str, Any]:
+        return {"twin": dict(self.twin.data)}
+
+    async def _m_remote_info(self, _params: dict[str, Any]) -> dict[str, Any]:
+        if self.remote is None:
+            self.remote = RemoteApp(self._remote_command)
+        loop = asyncio.get_running_loop()
+        return self.remote.start(loop)
+
+    async def _m_remote_stop(self, _params: dict[str, Any]) -> dict[str, Any]:
+        if self.remote is not None:
+            self.remote.stop()
+        return {"stopped": True}
+
+    def _remote_command(self, method: str, params: dict[str, Any]):
+        async def run() -> dict[str, Any]:
+            replies = await self.handle(bus.request(method, params))
+            for reply in replies:
+                if reply.kind == "result":
+                    return dict(reply.payload.get("payload") or {})
+                if reply.kind == "error":
+                    return {"error": reply.payload.get("message")}
+            return {}
+
+        return run()
 
     async def _m_power_set(self, params: dict[str, Any]) -> dict[str, Any]:
         state = self.power.enter(str(params.get("state", "active")), by=str(params.get("by", "orb")), now_ms=bus.now_ms())
@@ -266,6 +404,68 @@ class RodySession:
         self.emit(bus.orb("dormant", "reset"))
         return {"reset": True}
 
+    async def start_voice(self) -> dict[str, Any]:
+        if self.voice is None:
+            self.voice = VoiceLoop(
+                power=self.power,
+                listening=self.listening,
+                settings=self.settings,
+                on_transcript=self._voice_transcript,
+                on_state=lambda state: self.emit(bus.orb("listening" if state == "listening_started" else "thinking", "voice")),
+            )
+        return (await self.voice.start()).snapshot()
+
+    async def _voice_transcript(self, text: str, lang: str) -> None:
+        self.emit(bus.transcript(text, lang=lang, final=True, confidence=0.8))
+        await self.handle(bus.request("chat.send", {"text": text, "role": "fast_voice"}))
+
+    async def _m_voice_status(self, _params: dict[str, Any]) -> dict[str, Any]:
+        if self.voice is None:
+            self.voice = VoiceLoop(power=self.power, listening=self.listening, settings=self.settings)
+        return self.voice.probe().snapshot()
+
+    async def _m_voice_start(self, _params: dict[str, Any]) -> dict[str, Any]:
+        return await self.start_voice()
+
+    async def _m_voice_stop(self, _params: dict[str, Any]) -> dict[str, Any]:
+        if self.voice is None:
+            return {"running": False}
+        return (await self.voice.stop()).snapshot()
+
+    async def _m_agent_step_result(self, params: dict[str, Any]) -> dict[str, Any]:
+        self.history.record(
+            "task",
+            f"shell:{params.get('command', '')}",
+            body=str(params.get("error", ""))[:300],
+            status="done" if params.get("ok") else "failed",
+        )
+        return {"recorded": True}
+
+    async def _m_vision_phash(self, params: dict[str, Any]) -> dict[str, Any]:
+        try:
+            phash = int(params.get("hash", 0))
+        except (TypeError, ValueError) as exc:
+            raise RodyError("invalid phash") from exc
+        merged = {"phash": phash}
+        for key in ("title", "process", "error_text"):
+            if key in params:
+                merged[key] = params[key]
+        return await self._m_observer_observe(merged)
+
+    async def _m_agent_execute(self, params: dict[str, Any]) -> dict[str, Any]:
+        run = self.fsm.run
+        if run is None or not run.plan:
+            raise RodyError("nothing to execute")
+        emitted = 0
+        for record in run.plan:
+            if record.action == "type" and record.args.get("text"):
+                self.emit(bus.shell_exec("type_text", {"text": str(record.args["text"]), "cps": self.settings.typing_cps}))
+                emitted += 1
+            elif record.action == "click" and record.args.get("mark") is not None:
+                self.emit(bus.shell_exec("mouse_click", {"mark": record.args["mark"]}))
+                emitted += 1
+        return {"emitted": emitted}
+
     async def _m_agent_start(self, params: dict[str, Any]) -> dict[str, Any]:
         run = self.fsm.start(str(params.get("goal", "")), now_ms=bus.now_ms())
         self.emit(bus.orb("thinking", "planning"))
@@ -322,7 +522,7 @@ class RodySession:
             )
         ghost = GhostRehearsal(
             self.fsm,
-            self.emit,
+            self.emit,  # type: ignore[arg-type]
             trust_yellow=bool(params.get("trust_yellow", self.config.get("trust_yellow"))),
             delay_s=float(params.get("delay_s", 0.5)),
         )
@@ -377,10 +577,10 @@ class RodySession:
         if not key:
             raise RodyError("a key is required")
         if self.vault is None:
-            self.vault = Vault(self.settings.data_dir / "vault.json", master_secret(self.settings.data_dir).value)
+            self.vault = Vault(self.settings.data_dir / "vault.json", master_secret(self.settings.data_dir).value)  # type: ignore[assignment]
             if getattr(self.gateway, "vault", None) is None:
                 self.gateway.vault = self.vault
-        self.vault.set(f"provider:{provider}", key)
+        self.vault.set(f"provider:{provider}", key)  # type: ignore[attr-defined]
         self.redactor.add_secret(key)
         return {"provider": provider, "saved": True}
 
@@ -491,7 +691,7 @@ class RodySession:
     async def tick_schedules(self, now_ms: int | None = None) -> int:
         now_ms = bus.now_ms() if now_ms is None else now_ms
         ran = 0
-        for entry in self.scheduler.due(now_ms):
+        for entry in self.scheduler.due(now_ms):  # type: ignore[attr-defined]
             await self.execute_schedule(entry, now_ms)
             ran += 1
         return ran
@@ -552,7 +752,7 @@ class BusServer:
                     return
 
         send_task = asyncio.create_task(sender())
-        self.session.event_sink = outbox.put_nowait
+        self.session.event_sink = outbox.put_nowait  # type: ignore[assignment]
         outbox.put_nowait(bus.Envelope("hello.ack", {"ok": True, "protocol": 1, "session": "ready"}))
         tasks: set[asyncio.Task] = set()
 
@@ -592,6 +792,8 @@ class BusServer:
         from websockets.asyncio.server import serve
 
         self._server = await serve(self.handler, self.host, self.port)
+        with contextlib.suppress(Exception):  # a busy mic must never block the bus
+            await self.session.start_voice()
         self._scheduler_task = asyncio.create_task(self._scheduler_loop())
         return self._server
 

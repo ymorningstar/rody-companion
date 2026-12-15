@@ -5,10 +5,10 @@ import os
 from pathlib import Path
 
 import pytest
-
 from conftest import EXAMPLES
+
 from rody import bus
-from rody.bus import BusAuth, Envelope, MESSAGE_TYPES, orb, speech, step
+from rody.bus import MESSAGE_TYPES, BusAuth, Envelope, orb, speech, step
 from rody.config import Settings
 from rody.errors import AuthError, ConfigError, ProtocolError, VaultTampered
 from rody.redact import Redactor, contains_secret, redact

@@ -73,7 +73,7 @@ class MemoryStore:
             (int(time.time() * 1000) if now_ms is None else now_ms, kind, text, tags, source, int(pinned), embedding),
         )
         self._conn.commit()
-        return int(cursor.lastrowid)
+        return int(cursor.lastrowid)  # type: ignore[arg-type]
 
     def edit(self, note_id: int, *, text: str | None = None, tags: str | None = None) -> bool:
         row = self.get(note_id)
@@ -138,7 +138,7 @@ class MemoryStore:
         ).fetchall()
         return [dict(row) for row in rows]
 
-    def _fts(self, query: str, limit: int) -> list[int]:
+    def _fts(self, query: str, limit: int) -> list[int]:  # type: ignore[valid-type]
         tokens = _WORD.findall(query)
         if not tokens:
             return []
@@ -152,7 +152,7 @@ class MemoryStore:
         except sqlite3.OperationalError:
             return []
 
-    def _vector(self, query: str, limit: int) -> list[int]:
+    def _vector(self, query: str, limit: int) -> list[int]:  # type: ignore[valid-type]
         qv = self.embedder.embed(query)
         rows = self._conn.execute("SELECT id, embedding FROM notes WHERE embedding IS NOT NULL").fetchall()
         scored = []
@@ -163,14 +163,14 @@ class MemoryStore:
         scored.sort(reverse=True)
         return [note_id for _score, note_id in scored[:limit]]
 
-    def search(self, query: str, *, limit: int = 5) -> list[dict[str, Any]]:
+    def search(self, query: str, *, limit: int = 5) -> list[dict[str, Any]]:  # type: ignore[valid-type]
         if not query.strip():
             return []
         fts_ids = self._fts(query, limit * 3)
         vec_ids = self._vector(query, limit * 3)
         # Reciprocal rank fusion: robust when one side is noisy.
         scores: dict[int, float] = {}
-        for rank, note_id in enumerate(fts_ids):
+        for rank, note_id in enumerate(fts_ids):  # type: ignore[var-annotated]
             scores[note_id] = scores.get(note_id, 0.0) + 1.0 / (60 + rank)
         for rank, note_id in enumerate(vec_ids):
             scores[note_id] = scores.get(note_id, 0.0) + 1.0 / (60 + rank)

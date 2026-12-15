@@ -95,6 +95,9 @@ pub enum Message {
     /// Live screen whiteboard primitives.
     #[serde(rename = "event.annotate")]
     Annotate(AnnotateEvent),
+    /// Engine B asks Engine A to run a tagged Win32 action.
+    #[serde(rename = "event.shell_exec")]
+    ShellExec(ShellExecEvent),
     /// Shell → daemon: invoke a method.
     #[serde(rename = "request")]
     Request(Request),
@@ -128,6 +131,7 @@ impl Message {
             Message::Skill(_) => "event.skill",
             Message::Memory(_) => "event.memory",
             Message::Annotate(_) => "event.annotate",
+            Message::ShellExec(_) => "event.shell_exec",
             Message::Request(_) => "request",
             Message::Result(_) => "result",
             Message::Error(_) => "error",
@@ -393,6 +397,13 @@ pub struct MemoryEvent {
 /// One whiteboard primitive. `shape` selects which fields matter:
 /// `arrow`/`underline` use from+to, `circle` uses center+r, `box` uses rect,
 /// `freehand` uses points, `callout` uses pos+text (and optional step_num).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ShellExecEvent {
+    pub command: String,
+    #[serde(default)]
+    pub args: Value,
+}
+
 fn is_zero(value: &u32) -> bool {
     *value == 0
 }
@@ -492,7 +503,7 @@ mod tests {
             seen.insert(envelope.msg.type_name());
         }
         // The corpus covers every message kind.
-        assert_eq!(seen.len(), 20, "all 20 message types covered: {seen:?}");
+        assert_eq!(seen.len(), 21, "all 21 message types covered: {seen:?}");
     }
 
     #[test]

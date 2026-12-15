@@ -9,6 +9,7 @@ so `&&`, pipes and redirection in the code are just bytes in a file.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import os
 import re
 import sys
@@ -193,10 +194,8 @@ class Sandbox:
             run.status = "done" if process.returncode == 0 else "failed"
         except TimeoutError:
             process.kill()
-            try:
+            with contextlib.suppress(ProcessLookupError):
                 await process.wait()
-            except ProcessLookupError:
-                pass
             run.status = "timeout"
             run.exit_code = None
             raw = b"timed out"

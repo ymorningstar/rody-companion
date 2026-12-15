@@ -9,11 +9,12 @@ never lives in the vault file.
 from __future__ import annotations
 
 import base64
+import contextlib
 import json
 import os
 import secrets
+from collections.abc import Iterator
 from pathlib import Path
-from typing import Iterator
 
 from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
@@ -83,15 +84,13 @@ class Vault:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         tmp = self.path.with_suffix(self.path.suffix + ".tmp")
         tmp.write_text(json.dumps(payload, indent=1), encoding="utf-8")
-        try:
+        with contextlib.suppress(OSError):  # pragma: no cover - Windows ACL semantics differ
             os.chmod(tmp, 0o600)
-        except OSError:  # pragma: no cover - Windows ACL semantics differ
-            pass
         os.replace(tmp, self.path)
 
     @staticmethod
     def _aad(name: str) -> bytes:
-        return f"rody-vault-v1|{name}".encode("utf-8")
+        return f"rody-vault-v1|{name}".encode()
 
     # ── API ────────────────────────────────────────────────────────────────
     def set(self, name: str, secret: str) -> None:

@@ -8,8 +8,8 @@ reads, so the legend is predictable.
 
 from __future__ import annotations
 
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
-from typing import Iterable, Sequence
 
 INTERACTIVE_ROLES = frozenset(
     {
@@ -115,7 +115,7 @@ def build_marks(
         kept.append(el)
 
     def reading_key(el: UIElement) -> tuple[float, float, float]:
-        x, y, w, h = el.rect
+        x, y, _w, _h = el.rect
         return (round(y / READ_ROW_PX), x, y)
 
     kept.sort(key=reading_key)
@@ -146,7 +146,7 @@ def annotate_image(image, marks: Sequence[Mark], *, scale: float = 1.0, colour=(
     try:
         font = ImageFont.truetype("arialbd.ttf", 16)
     except OSError:
-        font = ImageFont.load_default()
+        font = ImageFont.load_default()  # type: ignore[assignment]
     for mark in marks:
         x, y, w, h = (v * scale for v in mark.rect)
         draw.rectangle([x, y, x + w, y + h], outline=colour, width=2)

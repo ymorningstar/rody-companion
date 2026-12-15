@@ -9,8 +9,9 @@ is running.
 from __future__ import annotations
 
 import math
+from collections.abc import Sequence
 from dataclasses import dataclass, field
-from typing import Protocol, Sequence
+from typing import Protocol
 
 from ..errors import EngineUnavailable
 
@@ -117,7 +118,7 @@ class SileroVad:
             "state": self._state,
             "sr": np.array(self.sample_rate, dtype=np.int64),
         }
-        out, self._state = self._session.run(None, feed)
+        out, self._state = self._session.run(None, feed)  # type: ignore[attr-defined]
         prob = float(out.reshape(-1)[0])
         speaking = prob >= self.threshold
         if speaking and not getattr(self, "_speaking", False):

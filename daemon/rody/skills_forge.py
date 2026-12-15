@@ -15,7 +15,7 @@ from __future__ import annotations
 import json
 import re
 import uuid
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Protocol
 
@@ -162,7 +162,7 @@ def forge(
 
 def dry_run(skill: Skill, runtime: SkillRuntime) -> list[Any]:
     namespace: dict[str, Any] = {}
-    exec(compile(skill.script, f"<skill:{skill.slug}>", "exec"), namespace)  # noqa: S102 - generated from our own template
+    exec(compile(skill.script, f"<skill:{skill.slug}>", "exec"), namespace)
     return namespace["run"](runtime)
 
 

@@ -73,12 +73,12 @@ class FasterWhisperSTT:
         if isinstance(audio, (bytes, bytearray)):
             pcm = array.array("h")
             pcm.frombytes(bytes(audio))
-            samples = np.asarray(pcm, dtype=np.float32) / 32768.0
+            samples = np.asarray(pcm, dtype=np.float32) / 32768.0  # type: ignore[attr-defined]
         elif isinstance(audio, array.array):
-            samples = np.asarray(audio, dtype=np.float32) / 32768.0
+            samples = np.asarray(audio, dtype=np.float32) / 32768.0  # type: ignore[attr-defined]
         else:
-            samples = np.asarray(audio, dtype=np.float32)
-        segments, info = self._model.transcribe(
+            samples = np.asarray(audio, dtype=np.float32)  # type: ignore[attr-defined]
+        segments, info = self._model.transcribe(  # type: ignore[attr-defined]
             samples,
             language=language,
             vad_filter=True,

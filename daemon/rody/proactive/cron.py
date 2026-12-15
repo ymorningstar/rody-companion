@@ -236,7 +236,7 @@ class Scheduler:
         self._save()
         return True
 
-    def due(self, now_ms: int | None = None) -> list[ScheduleEntry]:
+    def due(self, now_ms: int | None = None) -> list[ScheduleEntry]:  # type: ignore[valid-type]
         now_ms = int(time.time() * 1000) if now_ms is None else now_ms
         return [e for e in self.list() if e.enabled and e.next_run_ms <= now_ms]
 

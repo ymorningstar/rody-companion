@@ -1,0 +1,192 @@
+"""Live microphone loop, auto-probed and never crash-on-missing.
+
+`rody serve` starts this automatically. When sounddevice / STT / a TTS tier is
+missing (CI, or before the one-click setup), the loop reports *why* and stays
+dormant — it does not raise and it does not block the rest of the daemon.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import threading
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from typing import Any
+
+from ..errors import EngineUnavailable
+from ..listening import ListeningController
+from ..power import PowerController
+from .aec import EchoGuard
+from .stt import FasterWhisperSTT
+from .vad import EnergyVad
+from .wake import WakeMatcher
+
+FRAME = 320  # 20 ms @ 16 kHz
+
+
+@dataclass
+class VoiceStatus:
+    available: bool
+    running: bool = False
+    reason: str = ""
+    components: dict[str, bool] = field(default_factory=dict)
+
+    def snapshot(self) -> dict[str, Any]:
+        return {
+            "available": self.available,
+            "running": self.running,
+            "reason": self.reason,
+            "components": dict(self.components),
+        }
+
+
+def probe_components() -> dict[str, bool]:
+    import importlib.util
+
+    def has(module: str) -> bool:
+        try:
+            return importlib.util.find_spec(module) is not None
+        except (ImportError, ValueError):
+            return False
+
+    return {
+        "audio": has("sounddevice"),
+        "stt": has("faster_whisper"),
+        "online_voice": has("edge_tts"),
+        "streaming_voice": has("sherpa_onnx"),
+        "cloning_voice": has("torch") and has("chatterbox"),
+        "vad": True,
+        "wake": has("openwakeword"),
+    }
+
+
+class VoiceLoop:
+    def __init__(
+        self,
+        *,
+        power: PowerController,
+        listening: ListeningController,
+        settings: Any,
+        on_transcript: Callable[[str, str], Any] | None = None,
+        on_state: Callable[[str], Any] | None = None,
+        stream_factory: Callable[[Any], Any] | None = None,
+        stt: Any = None,
+        vad: Any = None,
+        wake: WakeMatcher | None = None,
+        guard: EchoGuard | None = None,
+    ) -> None:
+        self.power = power
+        self.listening = listening
+        self.settings = settings
+        self.on_transcript = on_transcript
+        self.on_state = on_state
+        self.stream_factory = stream_factory
+        self.stt = stt
+        self.vad = vad or EnergyVad()
+        self.wake = wake or WakeMatcher(getattr(settings, "wake_words", None) or None)  # type: ignore[arg-type]
+        self.guard = guard or EchoGuard()
+        self.stream = None
+        self.status = VoiceStatus(available=False)
+        self._buffer = bytearray()
+        self._lock = threading.Lock()
+        self._tasks: set[asyncio.Task] = set()
+
+    def probe(self) -> VoiceStatus:
+        components = probe_components()
+        missing = [name for name, ok in components.items() if not ok and name in {"audio", "stt"}]
+        voice_ok = components["online_voice"] or components["streaming_voice"] or components["cloning_voice"]
+        available = not missing and voice_ok
+        reason = ""
+        if missing:
+            reason = "ناقص: " + ", ".join(missing)
+        elif not voice_ok:
+            reason = "مفيش محرك صوت مثبت"
+        return VoiceStatus(available=available, reason=reason, components=components)
+
+    async def start(self) -> VoiceStatus:
+        self.status = self.probe()
+        if self.status.running:
+            return self.status
+        if self.stream_factory is None and not self.status.available:
+            return self.status  # transparent, no crash
+        try:
+            if self.stream_factory is not None:
+                self.stream = self.stream_factory(self._on_audio)
+            else:  # pragma: no cover - hardware path
+                import sounddevice as sd
+
+                self.stream = sd.InputStream(
+                    samplerate=16000,
+                    channels=1,
+                    dtype="int16",
+                    blocksize=FRAME,
+                    callback=self._on_audio,
+                )
+                self.stream.start()  # type: ignore[attr-defined]
+            if self.stt is None and self.status.components.get("stt"):
+                self.stt = FasterWhisperSTT(getattr(self.settings, "stt_model", "small"), getattr(self.settings, "stt_device", "auto"))
+            self.status.running = True
+            self.status.reason = ""
+            self._emit("listening_started")
+            return self.status
+        except Exception as exc:  # pragma: no cover - device failure
+            self.status.reason = f"الميكروفون مش متاح: {exc}"
+            self.status.running = False
+            return self.status
+
+    async def stop(self) -> VoiceStatus:
+        if self.stream is not None:
+            try:
+                self.stream.stop()
+                self.stream.close()
+            except Exception:
+                pass
+            self.stream = None
+        if self.status.running:
+            self._emit("listening_stopped")
+        self.status.running = False
+        return self.status
+
+    def _emit(self, state: str) -> None:
+        if self.on_state is not None:
+            result = self.on_state(state)
+            if asyncio.iscoroutine(result):
+                task = asyncio.create_task(result)
+                self._tasks.add(task)
+                task.add_done_callback(self._tasks.discard)
+
+    def _on_audio(self, indata, frames=None, time_info=None, status=None) -> None:  # pragma: no cover - callback
+        if not (self.power.allows("mic") and self.listening.microphone_on):
+            return
+        samples = memoryview(indata).cast("h")
+        with self._lock:
+            event = self.vad.feed(samples, int(__import__("time").time() * 1000))
+            if self.vad.speaking:
+                self._buffer.extend(bytes(memoryview(indata)))
+            if event is not None and event.kind == "end":
+                audio = bytes(self._buffer)
+                self._buffer.clear()
+                if audio and self.stt is not None:
+                    threading.Thread(target=self._transcribe, args=(audio,), daemon=True).start()
+
+    def _transcribe(self, audio: bytes) -> None:  # pragma: no cover - model path
+        try:
+            transcript = self.stt.transcribe(audio)
+        except EngineUnavailable:
+            return
+        text = transcript.text.strip()
+        if not text:
+            return
+        hit = self.wake.match(text)
+        if not self.listening.should_transcribe(has_wake=hit is not None):
+            return
+        if hit is not None and hit.remainder:
+            text = hit.remainder
+        if self.on_transcript is not None:
+            result = self.on_transcript(text, transcript.lang or "auto")
+            if asyncio.iscoroutine(result):
+                try:
+                    loop = asyncio.get_running_loop()
+                except RuntimeError:
+                    return
+                asyncio.run_coroutine_threadsafe(result, loop)

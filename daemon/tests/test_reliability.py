@@ -12,10 +12,9 @@ from rody.cue import CuePlayer, cue_duration_ms, synth_cue
 from rody.doctor import Doctor
 from rody.errors import ConfigError
 from rody.greeting import compose_greeting, time_bucket
-from rody.settings_live import DEFAULT_CONFIG, LiveConfig, update_from_voice, update_setting
+from rody.settings_live import LiveConfig, update_from_voice, update_setting
 from rody.telegram_bridge import TelegramBridge, decrypt_payload, encrypt_payload, parse_command
 from rody.vram_governor import VramGovernor, VramSample
-
 
 # ── VRAM governor ───────────────────────────────────────────────────────────
 
@@ -211,7 +210,7 @@ async def test_bridge_encrypts_replies_and_uses_allowlist():
 
 
 async def test_bridge_refuses_wake_and_rate_limits():
-    b, transport = bridge()
+    b, _transport = bridge()
     reply = await b.handle_update(update(42, "wake"))
     assert reply and "refused" in reply
     b.rate_limit_s = 100

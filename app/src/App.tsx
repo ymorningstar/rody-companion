@@ -89,6 +89,35 @@ const DOCTOR_LABEL: Record<string, string> = {
   disk: "مساحة التخزين",
 };
 
+async function runShell(
+  payload: Record<string, unknown>,
+  bus: RodyBus,
+  dispatch: (action: Action) => void,
+): Promise<void> {
+  const command = String(payload["command"] ?? "");
+  const args = (payload["args"] as Record<string, unknown>) ?? {};
+  const tauri = (window as unknown as {
+    __TAURI__?: { core?: { invoke?: (cmd: string, payload?: unknown) => Promise<unknown> } };
+  }).__TAURI__;
+  try {
+    if (!tauri?.core?.invoke) throw new Error("native shell is not attached");
+    if (command === "type_text") {
+      await tauri.core.invoke("type_text", { text: String(args["text"] ?? ""), cps: Number(args["cps"] ?? 40) });
+    } else if (command === "capture_phash") {
+      const hash = await tauri.core.invoke("capture_phash");
+      await bus.request("vision.phash", { hash });
+    } else if (command === "show_command_center") {
+      await tauri.core.invoke("show_command_center");
+    } else {
+      throw new Error(`unsupported native action: ${command}`);
+    }
+    await bus.request("agent.step_result", { command, ok: true });
+  } catch (error) {
+    dispatch({ type: "local", text: `native action ${command}: ${String(error)}` });
+    await bus.request("agent.step_result", { command, ok: false, error: String(error) }).catch(() => undefined);
+  }
+}
+
 const MAX_CARDS = 4;
 const MAX_LOG = 200;
 
@@ -329,6 +358,7 @@ export default function App({ socketFactory }: { socketFactory?: SocketFactory }
   const [testResult, setTestResult] = useState("");
   const [bootstrap, setBootstrap] = useState<{ stage: string; percent: number } | null>(null);
   const [schedules, setSchedules] = useState<Array<Record<string, unknown>>>([]);
+  const [remote, setRemote] = useState<{ url?: string; pin?: string; qr_svg?: string } | null>(null);
   const busRef = useRef<RodyBus | null>(null);
   const tabs = ["Mind Stream", "Plan", "Scripts", "History", "Personas", "Settings"] as const;
   const TAB_LABEL: Record<(typeof tabs)[number], string> = {
@@ -376,7 +406,13 @@ export default function App({ socketFactory }: { socketFactory?: SocketFactory }
         url: cfg.url,
         token: cfg.token,
         factory: socketFactory,
-        onMessage: (msg) => dispatch({ type: "event", msg }),
+        onMessage: (msg) => {
+          if (msg.type === "event.shell_exec") {
+            void runShell(msg.payload, bus, dispatch);
+            return;
+          }
+          dispatch({ type: "event", msg });
+        },
         onStatus: (connected) => dispatch({ type: "status", connected }),
       });
       busRef.current = bus;
@@ -797,6 +833,30 @@ export default function App({ socketFactory }: { socketFactory?: SocketFactory }
               <button type="button" onClick={() => send("config.get").then((payload) => setConfig((payload as { config: Record<string, unknown> }).config)).catch(report)}>
                 تحديث الإعدادات
               </button>
+            </div>
+            <h3>الموبايل</h3>
+            <div className="remote-card">
+              {!remote ? (
+                <button
+                  type="button"
+                  onClick={() =>
+                    send("remote.info")
+                      .then((payload) => setRemote(payload as { url?: string; pin?: string; qr_svg?: string }))
+                      .catch(report)
+                  }
+                >
+                  شغّل التحكم من الموبايل
+                </button>
+              ) : (
+                <>
+                  <div className="remote-qr" dangerouslySetInnerHTML={{ __html: remote.qr_svg ?? "" }} />
+                  <div className="remote-meta">
+                    <strong>PIN: {remote.pin}</strong>
+                    <code>{remote.url}</code>
+                    <span>امسح الكود بالموبايل، وادخل الـ PIN. كل حاجة بتقفل تلقائياً لو الرقم غلط.</span>
+                  </div>
+                </>
+              )}
             </div>
             <h3>المواعيد والمهام المؤجلة</h3>
             <ul className="schedules">

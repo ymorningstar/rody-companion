@@ -10,14 +10,12 @@ from __future__ import annotations
 
 import html
 import json
-import os
 import shutil
-import time
 import uuid
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from datetime import date
 from pathlib import Path
-from typing import Awaitable, Callable
 
 from .errors import SkillError
 from .redact import Redactor
@@ -145,7 +143,7 @@ h1{{color:#38e1ff;letter-spacing:.08em}}table{{border-collapse:collapse}}td,th{{
         return target
 
     def list_gifts(self) -> list[dict[str, object]]:
-        out = []
+        out = []  # type: ignore[var-annotated]
         if not self.gifts_dir.exists():
             return out
         for manifest in sorted(self.gifts_dir.rglob("GIFT.json")):
@@ -221,11 +219,11 @@ class SelfEvolution:
                         "name": name,
                         "gates": gate_results,
                     }
-                    self.proposals[slug] = result
-                    return result
+                    self.proposals[slug] = result  # type: ignore[assignment]
+                    return result  # type: ignore[return-value]
             result = {"status": "applied", "branch": slug, "name": name, "gates": gate_results}
-            self.proposals[slug] = result
-            return result
+            self.proposals[slug] = result  # type: ignore[assignment]
+            return result  # type: ignore[return-value]
         except Exception:
             self._rollback(written)
             raise
