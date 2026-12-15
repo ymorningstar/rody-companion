@@ -230,6 +230,129 @@ pub fn fit_long_edge(width: u32, height: u32, max_edge: u32) -> (u32, u32) {
     (w, h)
 }
 
+/// One monitor in Windows 11's virtual desktop, in physical pixels.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct MonitorInfo {
+    /// Physical-pixel rect; may have negative x/y for monitors left of or above
+    /// the primary display.
+    pub rect: Rect,
+    /// Per-monitor DPI scale: 1.0 = 100 %, 1.25 = 125 %, 1.5 = 150 %.
+    pub scale: f64,
+    pub primary: bool,
+    pub name: String,
+}
+
+/// A point inside the virtual desktop, in physical pixels.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct VirtualPoint {
+    pub x: f64,
+    pub y: f64,
+}
+
+/// A CSS (logical) point inside one monitor, with that monitor's origin at 0,0.
+#[derive(Debug, Clone, PartialEq)]
+pub struct LogicalPoint {
+    pub monitor: usize,
+    pub x: f64,
+    pub y: f64,
+}
+
+/// The full virtual desktop: every monitor, including negative coordinates.
+#[derive(Debug, Clone, Default)]
+pub struct VirtualDesktop {
+    monitors: Vec<MonitorInfo>,
+}
+
+impl VirtualDesktop {
+    pub fn new(mut monitors: Vec<MonitorInfo>) -> Self {
+        // Deterministic order: primary first, then left→right, top→bottom.
+        monitors.sort_by(|a, b| {
+            b.primary
+                .cmp(&a.primary)
+                .then(a.rect.x.partial_cmp(&b.rect.x).unwrap_or(std::cmp::Ordering::Equal))
+                .then(a.rect.y.partial_cmp(&b.rect.y).unwrap_or(std::cmp::Ordering::Equal))
+        });
+        Self { monitors }
+    }
+
+    pub fn monitors(&self) -> &[MonitorInfo] {
+        &self.monitors
+    }
+
+    /// Union of all monitor rects — the coordinate space SendInput maps onto.
+    pub fn bounds(&self) -> Rect {
+        let mut iter = self.monitors.iter();
+        let Some(first) = iter.next() else {
+            return Rect::new(0.0, 0.0, 0.0, 0.0);
+        };
+        iter.fold(first.rect, |acc, m| acc.union(&m.rect))
+    }
+
+    /// The monitor under a physical point, if any.
+    pub fn monitor_at(&self, p: VirtualPoint) -> Option<usize> {
+        self.monitors.iter().position(|m| {
+            let r = m.rect;
+            p.x >= r.left() && p.x < r.right() && p.y >= r.top() && p.y < r.bottom()
+        })
+    }
+
+    /// Physical → per-monitor CSS logical pixels.
+    pub fn physical_to_logical(&self, p: VirtualPoint) -> Option<LogicalPoint> {
+        let idx = self.monitor_at(p)?;
+        let m = &self.monitors[idx];
+        Some(LogicalPoint {
+            monitor: idx,
+            x: (p.x - m.rect.x) / m.scale,
+            y: (p.y - m.rect.y) / m.scale,
+        })
+    }
+
+    /// Per-monitor CSS logical → physical pixels (clamped into the monitor).
+    pub fn logical_to_physical(&self, lp: &LogicalPoint) -> Option<VirtualPoint> {
+        let m = self.monitors.get(lp.monitor)?;
+        let max_x = (m.rect.w - 1.0).max(0.0) / m.scale;
+        let max_y = (m.rect.h - 1.0).max(0.0) / m.scale;
+        let lx = lp.x.clamp(0.0, max_x);
+        let ly = lp.y.clamp(0.0, max_y);
+        Some(VirtualPoint {
+            x: m.rect.x + lx * m.scale,
+            y: m.rect.y + ly * m.scale,
+        })
+    }
+
+    /// A logical rect (CSS pixels) on a monitor → physical pixels.
+    pub fn logical_rect_to_physical(&self, monitor: usize, rect: Rect) -> Option<Rect> {
+        let m = self.monitors.get(monitor)?;
+        Some(Rect::new(
+            m.rect.x + rect.x * m.scale,
+            m.rect.y + rect.y * m.scale,
+            rect.w * m.scale,
+            rect.h * m.scale,
+        ))
+    }
+}
+
+/// Map virtual-desktop physical pixels onto Win32 `SendInput` absolute space.
+///
+/// `MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK` expects `0..65535` across
+/// the union of all monitors. The inverse is provided for tests and debugging.
+pub fn to_sendinput_absolute(p: VirtualPoint, bounds: Rect) -> (u16, u16) {
+    let span_x = (bounds.w - 1.0).max(1.0);
+    let span_y = (bounds.h - 1.0).max(1.0);
+    let ax = ((p.x - bounds.x) / span_x * 65535.0).round().clamp(0.0, 65535.0);
+    let ay = ((p.y - bounds.y) / span_y * 65535.0).round().clamp(0.0, 65535.0);
+    (ax as u16, ay as u16)
+}
+
+pub fn from_sendinput_absolute(ax: u16, ay: u16, bounds: Rect) -> VirtualPoint {
+    let span_x = (bounds.w - 1.0).max(1.0);
+    let span_y = (bounds.h - 1.0).max(1.0);
+    VirtualPoint {
+        x: bounds.x + (ax as f64 / 65535.0) * span_x,
+        y: bounds.y + (ay as f64 / 65535.0) * span_y,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -326,6 +449,111 @@ mod tests {
         assert_eq!(fit_long_edge(0, 0, 1568), (0, 0));
         let (w, h) = fit_long_edge(1000, 4000, 1000);
         assert_eq!((w, h), (250, 1000));
+    }
+
+    fn desktop() -> VirtualDesktop {
+        VirtualDesktop::new(vec![
+            MonitorInfo {
+                rect: Rect::new(0.0, 0.0, 1920.0, 1080.0),
+                scale: 1.25,
+                primary: true,
+                name: "primary".into(),
+            },
+            MonitorInfo {
+                rect: Rect::new(-1280.0, -200.0, 1280.0, 800.0),
+                scale: 1.5,
+                primary: false,
+                name: "left".into(),
+            },
+        ])
+    }
+
+    #[test]
+    fn virtual_bounds_include_negative_monitors() {
+        let d = desktop();
+        let b = d.bounds();
+        assert_eq!(b.x, -1280.0);
+        assert_eq!(b.y, -200.0);
+        assert_eq!(b.right(), 1920.0);
+        assert_eq!(b.bottom(), 1080.0);
+    }
+
+    #[test]
+    fn negative_coordinates_map_to_logical_zero() {
+        let d = desktop();
+        let lp = d.physical_to_logical(VirtualPoint { x: -1280.0, y: -200.0 }).unwrap();
+        assert_eq!(lp.monitor, 1);
+        assert!(close(lp.x, 0.0));
+        assert!(close(lp.y, 0.0));
+    }
+
+    #[test]
+    fn physical_logical_round_trip_on_150_percent() {
+        let d = desktop();
+        let p = VirtualPoint { x: -500.0, y: 100.0 };
+        let lp = d.physical_to_logical(p).unwrap();
+        // -500 - (-1280) = 780 physical → /1.5 = 520 logical
+        assert!(close(lp.x, 520.0));
+        assert!(close(lp.y, 200.0));
+        let back = d.logical_to_physical(&lp).unwrap();
+        assert!(close(back.x, p.x));
+        assert!(close(back.y, p.y));
+    }
+
+    #[test]
+    fn logical_to_physical_clamps_inside_monitor() {
+        let d = desktop();
+        let lp = LogicalPoint { monitor: 0, x: 99999.0, y: -50.0 };
+        let p = d.logical_to_physical(&lp).unwrap();
+        assert!(p.x <= 1919.0 && p.x >= 0.0);
+        assert!(close(p.y, 0.0));
+    }
+
+    #[test]
+    fn monitor_lookup_handles_gaps() {
+        let d = desktop();
+        assert_eq!(d.monitor_at(VirtualPoint { x: 500.0, y: 500.0 }), Some(0));
+        assert_eq!(d.monitor_at(VirtualPoint { x: -100.0, y: -100.0 }), Some(1));
+        // A point outside every monitor: the gap left of the primary above 880px.
+        assert_eq!(d.monitor_at(VirtualPoint { x: 100.0, y: -100.0 }), None);
+    }
+
+    #[test]
+    fn logical_rect_to_physical_offsets_by_monitor() {
+        let d = desktop();
+        let r = d
+            .logical_rect_to_physical(1, Rect::new(10.0, 20.0, 100.0, 50.0))
+            .unwrap();
+        assert_eq!(r, Rect::new(-1280.0 + 15.0, -200.0 + 30.0, 150.0, 75.0));
+    }
+
+    #[test]
+    fn absolute_input_maps_corners_to_full_range() {
+        let d = desktop();
+        let b = d.bounds();
+        assert_eq!(b.w, 3200.0);
+        assert_eq!(b.h, 1280.0);
+        assert_eq!(to_sendinput_absolute(VirtualPoint { x: b.x, y: b.y }, b), (0, 0));
+        assert_eq!(
+            to_sendinput_absolute(VirtualPoint { x: b.right() - 1.0, y: b.bottom() - 1.0 }, b),
+            (65535, 65535)
+        );
+        let (cx, cy) = to_sendinput_absolute(VirtualPoint { x: b.x + b.w / 2.0, y: b.y + b.h / 2.0 }, b);
+        assert!((32770..=32800).contains(&cx));
+        assert!((32770..=32800).contains(&cy));
+    }
+
+    #[test]
+    fn absolute_round_trip_tolerance_under_one_pixel() {
+        let d = desktop();
+        let b = d.bounds();
+        for (x, y) in [(-1280.0, -200.0), (-1.0, 0.0), (0.0, 0.0), (960.0, 540.0), (1919.0, 1079.0)] {
+            let p = VirtualPoint { x, y };
+            let (ax, ay) = to_sendinput_absolute(p, b);
+            let back = from_sendinput_absolute(ax, ay, b);
+            assert!((back.x - x).abs() <= 0.5, "x {x} -> {ax} -> {}", back.x);
+            assert!((back.y - y).abs() <= 0.5, "y {y} -> {ay} -> {}", back.y);
+        }
     }
 
     #[test]
