@@ -274,6 +274,7 @@ point at the exact control while speaking.
 
 ## 14. Changelog
 
+- **v4 (shipped):** animated screen whiteboard (`event.annotate`) with draw-to-ask, one-shot and delayed schedules with a live tick loop, single-exe supervisor with system tray and in-app runtime setup, human-first onboarding/control language, speech-synced drawing tags, safe form mapping, aspect-correct vision framing, LAN mobile remote with fail-closed auth, and `event.shell_exec` for native actions.
 - **v3 (this revision, scope locked):** Windows/RTX-4050 hardening (echo guard, VRAM governor, multi-monitor DPI + no-activate overlay, ghost rehearsal, gated clipboard, doctor + micro-cues), three listening modes with ambient tact gate and snooze, first-principles orchestrator with state checkpoints, co-evolution with zero-annoyance backoff, opt-in night-shift gifts and gated self-evolution, validated live config with a 3-minute onboarding wizard and user-scope autostart. No further subsystems will be added.
 - **v2: eight upgrades — call-like latency cascade with zero-LLM reflex router and dual-speed brain; tagged synthetic input with < 15 ms physical auto-yield; continuous pHash-gated screen awareness; distinct hibernate vs full-pause power states; Command Center with sandboxed scripts and history ledger; multi-persona audible council; continuous memory extraction with instant forget/incognito; skill forge, OpenClaw/Hermes interop and optional encrypted Telegram bridge.
 - **v1:** two-process topology, wire protocol, six-state orb, voice/AI/computer-use/memory/MCP contracts.
