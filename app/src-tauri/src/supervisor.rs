@@ -9,6 +9,7 @@
 //! dormant — `spawn()` reports "setup required" instead of crash-looping —
 //! until the onboarding wizard finishes `bootstrap_runtime`.
 
+use std::net::TcpListener;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -159,6 +160,26 @@ fn python_looks_like_venv(path: &Path) -> bool {
     path.components().any(|part| part.as_os_str().eq_ignore_ascii_case("venv"))
 }
 
+/// Pick the preferred port, or a free ephemeral one when it is already taken.
+///
+/// A stale `rody serve`, another Rody instance or an unrelated process on 7431
+/// must never leave the UI on "Daemon is not running": binding to port 0 asks
+/// the OS for a free port that is passed to both the daemon and the HUD.
+pub fn choose_port(preferred: u16) -> u16 {
+    if let Ok(listener) = TcpListener::bind(("127.0.0.1", preferred)) {
+        drop(listener);
+        return preferred;
+    }
+    match TcpListener::bind(("127.0.0.1", 0)) {
+        Ok(listener) => {
+            let port = listener.local_addr().map(|addr| addr.port()).unwrap_or(0);
+            drop(listener);
+            if port > 0 { port } else { preferred }
+        }
+        Err(_) => preferred,
+    }
+}
+
 pub fn find_python() -> PathBuf {
     if let Ok(explicit) = std::env::var("RODY_PYTHON") {
         return PathBuf::from(explicit);
@@ -199,4 +220,23 @@ pub fn find_daemon_dir(resource_dir: Option<PathBuf>) -> PathBuf {
         return packaged;
     }
     PathBuf::new()
+}
+
+
+#[cfg(test)]
+mod tests {
+    use super::choose_port;
+    use std::net::TcpListener;
+
+    #[test]
+    fn choose_port_returns_a_bindable_port_even_when_busy() {
+        let held = TcpListener::bind(("127.0.0.1", 0)).expect("ephemeral listener");
+        let busy = held.local_addr().unwrap().port();
+        let chosen = choose_port(busy);
+        assert_ne!(chosen, busy, "a busy preferred port must fall back");
+        assert!(chosen > 0);
+        drop(held);
+        let probe = TcpListener::bind(("127.0.0.1", chosen));
+        assert!(probe.is_ok(), "the fallback port must be bindable");
+    }
 }

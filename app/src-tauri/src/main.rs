@@ -261,7 +261,13 @@ fn hide_overlay(app: tauri::AppHandle) {
 }
 
 fn main() {
-    let port: u16 = std::env::var("RODY_WS_PORT").ok().and_then(|p| p.parse().ok()).unwrap_or(7431);
+    // Respect an explicit RODY_WS_PORT, but when none is forced and 7431 is
+    // occupied, claim a free ephemeral port instead of failing to start.
+    let forced: Option<u16> = std::env::var("RODY_WS_PORT")
+        .ok()
+        .and_then(|value| value.parse::<u16>().ok())
+        .filter(|value| *value > 0);
+    let port = forced.unwrap_or_else(|| supervisor::choose_port(7431));
     let builder = tauri::Builder::default()
         .invoke_handler(tauri::generate_handler![
             bus_credentials,

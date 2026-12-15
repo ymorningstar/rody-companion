@@ -1,6 +1,6 @@
 [package]
 name = "rody-shell"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2021"
 rust-version = "1.88"
 description = "Rody's native Windows shell: transparent overlay, hotkeys, tagged input and pHash capture"

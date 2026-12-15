@@ -4,7 +4,7 @@
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-7ef2a8)](LICENSE)
 [![CI](https://github.com/ymorningstar/rody-companion/actions/workflows/ci.yml/badge.svg)](https://github.com/ymorningstar/rody-companion/actions/workflows/ci.yml)
-[![Release](https://img.shields.io/badge/Release-v0.1.0-38e1ff)](https://github.com/ymorningstar/rody-companion/releases)
+[![Release](https://img.shields.io/badge/Release-v0.1.1-38e1ff)](https://github.com/ymorningstar/rody-companion/releases)
 [![Local-First](https://img.shields.io/badge/Local--First-offline--capable-7ef2a8)](#privacy-is-a-floor)
 [![Windows 11](https://img.shields.io/badge/Windows-11-38e1ff)](https://www.microsoft.com/windows)
 [![Rust 1.88+](https://img.shields.io/badge/Rust-1.88%2B-ffb45c)](engine/)
@@ -62,6 +62,8 @@ flowchart LR
 | **A crew that owns steps** | The long-horizon orchestrator assigns plan steps across Rody, Ahmed and Nour with role attribution, and checkpoints `STATE.json` after every completed step. |
 | **A whiteboard** | Arrows, circles, underlines, boxes, freehand and numbered callouts drawn over the real screen while Rody explains. `Ctrl+Shift+D` turns the overlay into a pencil for **Draw-to-Ask**. |
 | **A Live Agent Workspace** | Streaming script output, interactive stdin, pause/steer/hand-back/kill, and an egress log of every domain a tool touched. |
+| **All 64 providers, discoverable** | A searchable catalog (All / Free & Local / Connected), live model discovery for OpenAI-compatible, Anthropic, Gemini, Ollama and Pollinations, custom endpoint URLs, and curated fallbacks when an endpoint has no `/models`. |
+| **Per-role fallback chains** | One smart chain or seven role-specific chains (`chat`, `fast_voice`, `deep_worker`, `vision`, `planner`, `summariser`, `council`) with ordered primary/fallback entries, live hot-reload and breaker reset — no restart. |
 | **Memory you can edit** | Facts go to SQLite (FTS5 + vectors), `USER_TWIN.json` and `USER_MEMORY.md`. “Forget” is a hard delete everywhere; incognito writes nothing. |
 | **Zero-terminal install** | A bundled `Rody.exe` mints a bus token, starts the daemon hidden, waits for one-click runtime setup on a clean machine, and never crash-loops before the venv exists. |
 
@@ -233,6 +235,7 @@ Settings live in `%LOCALAPPDATA%\Rody\RODY_CONFIG.json`, validated and editable 
 | `trust_yellow` | auto-accept non-destructive edits (Red is still confirmed) |
 | `mcp_servers` | `name=command args;other=command args`, or a JSON object |
 | `gift_folders` | extra allowlisted folders for the night shift |
+| `routes` | per-role ordered `provider:model` fallback chains, validated and hot-reloaded |
 
 Environment variables (see [`.env.example`](.env.example)) cover the bus, role routes, budgets, languages, `RODY_DEMO_URL`, `RODY_EGRESS_ALLOW` / `RODY_EGRESS_BLOCK`, `RODY_MCP_SERVERS`, Telegram, and the vault master-key override.
 
@@ -250,10 +253,10 @@ Captured on Windows 11 (RTX 4050 Laptop, 16 GB RAM) while building this reposito
 
 | What | Result |
 |---|---|
-| Python daemon | **193 tests** — vault tampering, redaction, routing/breaker/budget, i18n defaults and Arabic switching, observer fingerprints, handoff FSM, egress guard, audio mime/decode, personas, settings, store SQL safety, memory/forget/incognito, cron, MCP stdio, sandbox streaming, council, orchestrator, remote fail-closed + HMAC, live WebSocket auth and abort concurrency |
-| Rust engine | **91 tests** — orb FSM, hit geometry, DPI/absolute transforms, negative/degenerate inputs, hotkeys, presence detector, surrogate-safe typing, dHash/ring gates, 21-message protocol |
-| React HUD | **25 vitest cases** plus `tsc --noEmit` and `vite build` |
-| Static gates | `ruff` clean; `mypy` clean on **80 modules** |
+| Python daemon | **206 tests** — vault tampering, redaction, routing/breaker/budget, i18n defaults and Arabic switching, observer fingerprints, handoff FSM, egress guard, audio mime/decode, personas, settings, store SQL safety, memory/forget/incognito, cron, MCP stdio, sandbox streaming, council, orchestrator, remote fail-closed + HMAC, live WebSocket auth and abort concurrency, 64-provider catalog, model discovery parsers and 429→success failover |
+| Rust engine | **92 tests** — orb FSM, hit geometry, DPI/absolute transforms, negative/degenerate inputs, hotkeys, presence detector, surrogate-safe typing, dHash/ring gates, 21-message protocol |
+| React HUD | **28 vitest cases** plus `tsc --noEmit` and `vite build` |
+| Static gates | `ruff` clean; `mypy` clean on **81 modules** |
 | Demo | `docs/demo.gif`, **2.3 MB**, 28 real Playwright frames |
 | Wire protocol | 21 message types, parsed by both Rust and Python from one shared corpus |
 
