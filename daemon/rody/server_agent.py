@@ -111,14 +111,13 @@ class AgentHandlers(SessionView):
 
     async def _m_agent_yield(self, params: dict[str, Any]) -> dict[str, Any]:
         run = self.fsm.run
-        if run is None:
-            raise RodyError("no active run")
-        if run.state in {"paused_yield", "paused_handoff"}:
-            return run.snapshot()
+        if run is None or run.state in {"done", "aborted", "paused_yield", "paused_handoff"}:
+            # Human motion while Rody is idle is normal, never an error.
+            return {"yielded": False, "state": "idle"}
         run = self.fsm.human_yield(str(params.get("reason", "mouse_movement")), float(params.get("displacement_px", 0)), at_ms=bus.now_ms())
         self.emit(bus.yield_event(run.run_id, str(params.get("reason", "mouse_movement")), float(params.get("displacement_px", 0))))
         self.emit(bus.orb("listening", "human took over"))
-        return run.snapshot()
+        return {**run.snapshot(), "yielded": True}
 
     async def _m_agent_steer(self, params: dict[str, Any]) -> dict[str, Any]:
         text = str(params.get("text", ""))
@@ -148,10 +147,9 @@ class AgentHandlers(SessionView):
 
     async def _m_agent_abort(self, params: dict[str, Any]) -> dict[str, Any]:
         run = self.fsm.run
-        if run is None:
-            raise RodyError("no active run")
-        if run.state in {"done", "aborted"}:
-            return run.snapshot()
+        if run is None or run.state in {"done", "aborted"}:
+            # A stray global abort hotkey while idle must be a silent no-op.
+            return {"aborted": False, "state": "idle"}
         run = self.fsm.abort(str(params.get("reason", "user abort")))
         self.agent_loop.cancel()
         self.confirm_event.set()

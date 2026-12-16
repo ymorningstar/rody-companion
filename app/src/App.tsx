@@ -36,6 +36,7 @@ export default function App({ socketFactory }: { socketFactory?: SocketFactory }
     }
   });
   const busRef = useRef<RodyBus | null>(null);
+  const runStateRef = useRef<string | undefined>(undefined);
 
   const params = new URLSearchParams(typeof location !== "undefined" ? location.search : "");
   const mode = params.get("window") === "command" ? "command" : "overlay";
@@ -121,6 +122,25 @@ export default function App({ socketFactory }: { socketFactory?: SocketFactory }
     return () => window.clearInterval(timer);
   }, []);
 
+  useEffect(() => {
+    runStateRef.current = state.runState;
+  }, [state.runState]);
+
+  // Presence detection is a computer-use safety net, not an idle activity
+  // monitor: enable it only while an automation run is actually in flight.
+  useEffect(() => {
+    if (mode !== "overlay") return;
+    const core = (window as unknown as {
+      __TAURI__?: { core?: { invoke?: (cmd: string, args?: unknown) => Promise<unknown> } };
+    }).__TAURI__?.core;
+    if (!core?.invoke) return;
+    const active = ["step", "acting", "running", "plan"].includes(String(state.runState ?? ""));
+    void core.invoke("presence_enabled", { enabled: active }).catch(() => undefined);
+    return () => {
+      if (active) void core.invoke!("presence_enabled", { enabled: false }).catch(() => undefined);
+    };
+  }, [mode, state.runState]);
+
   // Choices made on the first wizard screen are local until the daemon is up.
   // As soon as the bus connects (or the one-click runtime finishes), push them.
   useEffect(() => {
@@ -177,10 +197,13 @@ export default function App({ socketFactory }: { socketFactory?: SocketFactory }
         .listen(name, (event) => handler(event.payload ?? {}))
         .then((unlisten) => unlisteners.push(unlisten))
         .catch(() => undefined);
-    listen("rody://yield", (payload) => {
-      void busRef.current?.request("agent.yield", payload).catch(() => undefined);
-      dispatch({ type: "local", text: `human presence: ${String(payload["reason"] ?? "yield")}` });
-    });
+    if (mode === "overlay") {
+      listen("rody://yield", (payload) => {
+        if (!["step", "acting", "running", "plan"].includes(String(runStateRef.current ?? ""))) return;
+        void busRef.current?.request("agent.yield", payload).catch(() => undefined);
+        dispatch({ type: "local", text: `human presence: ${String(payload["reason"] ?? "yield")}` });
+      });
+    }
     listen("rody://hotkey", (payload) => {
       const name = String(payload["name"] ?? "");
       if (name === "abort-all") void busRef.current?.request("agent.abort", { reason: "hotkey" }).catch(() => undefined);

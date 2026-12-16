@@ -91,9 +91,11 @@ export class RodyBus {
         this.pending.delete(msg.id);
         if (msg.type === "error") {
           waiter.reject(new Error(String(msg.payload["message"] ?? "daemon error")));
-        } else {
-          waiter.resolve(msg.payload["payload"]);
+          // The caller owns this failure; never draw a HUD error card for a
+          // request whose promise was already handled.
+          return;
         }
+        waiter.resolve(msg.payload["payload"]);
       }
       this.opts.onMessage(msg);
     };

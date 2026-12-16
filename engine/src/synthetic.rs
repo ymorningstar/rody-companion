@@ -90,7 +90,9 @@ impl HumanPresenceDetector {
             travelled: 0.0,
             last_human_ms: 0,
             latched: false,
-            enabled: true,
+            // Presence starts dormant: moving the mouse while Rody is idle must
+            // never emit a yield. The shell enables it only for an active run.
+            enabled: false,
         }
     }
 
@@ -186,6 +188,21 @@ pub fn tag_extra_info() -> u64 {
 
 #[cfg(test)]
 mod tests {
+    fn enabled() -> HumanPresenceDetector {
+        let mut detector = HumanPresenceDetector::default();
+        detector.set_enabled(true);
+        detector
+    }
+
+    #[test]
+    fn presence_detector_starts_disabled() {
+        let mut d = HumanPresenceDetector::new();
+        assert!(d.observe(human_key(0x41, 0)).is_none());
+        assert!(d.observe(human_mouse(0.0, 0.0, 1)).is_none());
+        d.set_enabled(true);
+        assert!(d.observe(human_key(0x41, 2)).is_some());
+    }
+
     use super::*;
 
     fn human_mouse(x: f64, y: f64, at: u64) -> RawInputEvent {
@@ -221,7 +238,7 @@ mod tests {
 
     #[test]
     fn synthetic_events_never_yield() {
-        let mut d = HumanPresenceDetector::new();
+        let mut d = enabled();
         let mut x = 0.0;
         for i in 0..100 {
             x += 10.0;
@@ -232,7 +249,7 @@ mod tests {
 
     #[test]
     fn small_human_jitter_does_not_yield() {
-        let mut d = HumanPresenceDetector::new();
+        let mut d = enabled();
         d.observe(human_mouse(100.0, 100.0, 0));
         assert!(d.observe(human_mouse(105.0, 100.0, 50)).is_none());
         assert!(d.observe(human_mouse(108.0, 101.0, 80)).is_none());
@@ -241,7 +258,7 @@ mod tests {
 
     #[test]
     fn real_mouse_travel_yields_once() {
-        let mut d = HumanPresenceDetector::new();
+        let mut d = enabled();
         d.observe(human_mouse(100.0, 100.0, 0));
         let trigger = d
             .observe(human_mouse(130.0, 100.0, 40))
@@ -255,7 +272,7 @@ mod tests {
 
     #[test]
     fn untagged_keyboard_yields_instantly() {
-        let mut d = HumanPresenceDetector::new();
+        let mut d = enabled();
         let t = d.observe(human_key(0x41, 5)).expect("plain A key");
         assert_eq!(t.reason, YieldReason::KeyStroke);
         assert_eq!(t.at_ms, 5);
@@ -264,19 +281,19 @@ mod tests {
     #[test]
     fn modifier_alone_does_not_yield() {
         for vk in [0x10u16, 0x11, 0x12, 0x5B, 0xA0, 0xA1, 0xA2] {
-            let mut d = HumanPresenceDetector::new();
+            let mut d = enabled();
             assert!(d.observe(human_key(vk, 1)).is_none(), "vk {vk:#x}");
             assert!(!d.is_latched());
         }
         // But the letter pressed *with* the modifier does.
-        let mut d = HumanPresenceDetector::new();
+        let mut d = enabled();
         assert!(d.observe(human_key(0x11, 1)).is_none());
         assert!(d.observe(human_key(0x43, 2)).is_some());
     }
 
     #[test]
     fn rearms_after_human_quiet_period() {
-        let mut d = HumanPresenceDetector::new();
+        let mut d = enabled();
         assert!(d.observe(human_key(0x41, 0)).is_some());
         assert!(
             d.observe(human_key(0x43, QUIET_MS + 10)).is_some(),
@@ -286,7 +303,7 @@ mod tests {
 
     #[test]
     fn human_activity_refreshes_the_quiet_window() {
-        let mut d = HumanPresenceDetector::new();
+        let mut d = enabled();
         assert!(d.observe(human_key(0x41, 0)).is_some());
         // Still typing during the pause: no second yield, and the quiet clock
         // restarts from the latest human event.
@@ -297,7 +314,7 @@ mod tests {
 
     #[test]
     fn disabled_detector_ignores_everything() {
-        let mut d = HumanPresenceDetector::new();
+        let mut d = enabled();
         d.set_enabled(false);
         assert!(d.observe(human_key(0x41, 0)).is_none());
         assert!(d.observe(human_mouse(0.0, 0.0, 1)).is_none());
@@ -308,7 +325,7 @@ mod tests {
 
     #[test]
     fn synthetic_interleaving_does_not_break_human_travel() {
-        let mut d = HumanPresenceDetector::new();
+        let mut d = enabled();
         d.observe(human_mouse(100.0, 100.0, 0));
         d.observe(synth_mouse(600.0, 600.0, 10));
         // Human drag continues from 100 → 130; the synthetic jump to (600,600)
