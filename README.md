@@ -4,7 +4,7 @@
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-7ef2a8)](LICENSE)
 [![CI](https://github.com/ymorningstar/rody-companion/actions/workflows/ci.yml/badge.svg)](https://github.com/ymorningstar/rody-companion/actions/workflows/ci.yml)
-[![Release](https://img.shields.io/badge/Release-v0.1.1-38e1ff)](https://github.com/ymorningstar/rody-companion/releases)
+[![Release](https://img.shields.io/badge/Release-v0.1.2-38e1ff)](https://github.com/ymorningstar/rody-companion/releases)
 [![Local-First](https://img.shields.io/badge/Local--First-offline--capable-7ef2a8)](#privacy-is-a-floor)
 [![Windows 11](https://img.shields.io/badge/Windows-11-38e1ff)](https://www.microsoft.com/windows)
 [![Rust 1.88+](https://img.shields.io/badge/Rust-1.88%2B-ffb45c)](engine/)
@@ -253,9 +253,9 @@ Captured on Windows 11 (RTX 4050 Laptop, 16 GB RAM) while building this reposito
 
 | What | Result |
 |---|---|
-| Python daemon | **206 tests** — vault tampering, redaction, routing/breaker/budget, i18n defaults and Arabic switching, observer fingerprints, handoff FSM, egress guard, audio mime/decode, personas, settings, store SQL safety, memory/forget/incognito, cron, MCP stdio, sandbox streaming, council, orchestrator, remote fail-closed + HMAC, live WebSocket auth and abort concurrency, 64-provider catalog, model discovery parsers and 429→success failover |
+| Python daemon | **208 tests** — vault tampering, redaction, routing/breaker/budget, i18n defaults and Arabic switching, observer fingerprints, handoff FSM, egress guard, audio mime/decode, personas, settings, store SQL safety, memory/forget/incognito, cron, MCP stdio, sandbox streaming, council, orchestrator, remote fail-closed + HMAC, live WebSocket auth and abort concurrency, 64-provider catalog, model discovery parsers and 429→success failover |
 | Rust engine | **92 tests** — orb FSM, hit geometry, DPI/absolute transforms, negative/degenerate inputs, hotkeys, presence detector, surrogate-safe typing, dHash/ring gates, 21-message protocol |
-| React HUD | **28 vitest cases** plus `tsc --noEmit` and `vite build` |
+| React HUD | **32 vitest cases** plus `tsc --noEmit` and `vite build` |
 | Static gates | `ruff` clean; `mypy` clean on **81 modules** |
 | Demo | `docs/demo.gif`, **2.3 MB**, 28 real Playwright frames |
 | Wire protocol | 21 message types, parsed by both Rust and Python from one shared corpus |

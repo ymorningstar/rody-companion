@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "rody-daemon"
-version = "0.1.1"
+version = "0.1.2"
 description = "Rody's local AI, voice, vision and computer-use daemon"
 readme = { text = "Rody's local AI, voice, vision and computer-use daemon. See the repository README for the full manual.", content-type = "text/markdown" }
 license = { text = "MIT" }
