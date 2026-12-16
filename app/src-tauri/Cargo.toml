@@ -1,6 +1,6 @@
 [package]
 name = "rody-shell"
-version = "0.1.2"
+version = "0.1.3"
 edition = "2021"
 rust-version = "1.88"
 description = "Rody's native Windows shell: transparent overlay, hotkeys, tagged input and pHash capture"
@@ -34,3 +34,9 @@ windows-sys = { version = "0.59", features = [
 
 [features]
 custom-protocol = ["tauri/custom-protocol"]
+
+# The shell is I/O-bound (input, capture, tray). opt-level 2 keeps release
+# builds alive on 16 GB machines that are busy with a browser/IDE and avoids
+# LLVM out-of-memory linker failures seen with opt-level 3.
+[profile.release]
+opt-level = 2

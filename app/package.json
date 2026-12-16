@@ -1,14 +1,14 @@
 {
   "name": "rody-shell",
   "private": true,
-  "version": "0.1.2",
+  "version": "0.1.3",
   "type": "module",
   "description": "Rody's spaceship HUD and Command Center (Tauri v2 + React 19)",
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview --port 4173",
-    "test": "vitest run",
+    "test": "vitest run --no-file-parallelism",
     "tauri": "tauri"
   },
   "dependencies": {

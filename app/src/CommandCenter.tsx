@@ -7,13 +7,15 @@ import type { Persona, RodyState } from "./types";
 
 type Send = (method: string, params?: Record<string, unknown>) => Promise<unknown>;
 type Row = Record<string, unknown>;
-const TABS = ["mind", "plan", "workspace", "history", "memory", "council", "skills", "gifts", "personas", "settings"] as const;
+const TABS = ["home", "mind", "plan", "workspace", "history", "memory", "council", "skills", "gifts", "personas", "settings"] as const;
 type Tab = (typeof TABS)[number];
 const TAB_KEY: Record<Tab, string> = {
+  home: "Home",
   mind: "Mind", plan: "Plan", workspace: "Workspace", history: "History", memory: "Memory",
   council: "Council", skills: "Skills", gifts: "Gifts", personas: "Personas", settings: "Settings",
 };
 const TAB_LABEL: Record<Tab, string> = {
+  home: "tab.home",
   mind: "tab.mind", plan: "tab.plan", workspace: "tab.workspace", history: "tab.history",
   memory: "tab.memory", council: "tab.council", skills: "tab.skills", gifts: "tab.gifts",
   personas: "tab.personas", settings: "tab.settings",
@@ -53,7 +55,7 @@ export function CommandCenter({
   onboarded: boolean;
   setOnboarded: (value: boolean) => void;
 }) {
-  const [tab, setTab] = useState<Tab>("mind");
+  const [tab, setTab] = useState<Tab>("home");
   const [doctor, setDoctor] = useState<Row | null>(null);
   const [testResult, setTestResult] = useState("");
   const [bootstrap, setBootstrap] = useState<{ stage: string; percent: number } | null>(null);
@@ -169,14 +171,16 @@ export function CommandCenter({
     <div className="command-center" data-testid="command-center">
       <header className="cc-header">
         <div>
-          <h1>{t(lang, "cc.title")}</h1>
+          <h1>
+            {t(lang, "cc.title")} <span>{t(lang, "cc.subtitle")}</span>
+          </h1>
           <p className={`conn ${state.connected ? "ok" : "off"}`}>
             {t(lang, state.connected ? "cc.connected" : "cc.disconnected")}
           </p>
         </div>
         <div className="chips">
-          <span className="chip">
-            Rody: {t(lang, `cc.orb.${state.orb === "acting" ? "acting" : state.orb === "listening" ? "listening" : state.orb === "thinking" ? "thinking" : state.orb === "speaking" ? "speaking" : "ready"}`)}
+          <span className={`chip ${state.connected ? "chip-ok" : ""}`}>
+            {t(lang, state.connected ? "cc.online" : "cc.offline")}
           </span>
           <span className="chip">{t(lang, `power.${state.power}`)}</span>
           <span className="chip">{t(lang, "cc.mic", { mode: t(lang, `listen.${state.listening}`) })}</span>
@@ -193,6 +197,70 @@ export function CommandCenter({
         ))}
       </nav>
       <main className="cc-main">
+        {tab === "home" && (
+          <section className="home">
+            <div className="home-hero">
+              <div>
+                <h2>{t(lang, "home.title")}</h2>
+                <p>{t(lang, "home.subtitle")}</p>
+              </div>
+              <button type="button" className="primary" onClick={() => setTab("plan")}>{t(lang, "home.newTask")}</button>
+            </div>
+            <div className="home-grid">
+              <article className="home-card">
+                <span className="home-kicker">{t(lang, "home.connection")}</span>
+                <strong>{state.connected ? t(lang, "cc.online") : t(lang, "cc.offline")}</strong>
+                <p>{t(lang, "home.connectionBody")}</p>
+              </article>
+              <article className="home-card">
+                <span className="home-kicker">{t(lang, "home.voice")}</span>
+                <strong>{t(lang, `listen.${state.listening}`)}</strong>
+                <p>{t(lang, "home.voiceBody")} · {t(lang, "home.language")}: {String(config["speech_language"] ?? "en")}</p>
+              </article>
+              <article className="home-card">
+                <span className="home-kicker">{t(lang, "home.automation")}</span>
+                <strong>{t(lang, `power.${state.power}`)}</strong>
+                <p>{t(lang, "home.automationBody")} · {t(lang, `orb.${state.orb}`)}</p>
+              </article>
+              <article className="home-card">
+                <span className="home-kicker">{t(lang, "home.memory")}</span>
+                <strong>{t(lang, "cc.memories", { count: state.memoryCount })}</strong>
+                <p>{t(lang, "home.memoryBody")}</p>
+              </article>
+            </div>
+            <form
+              className="home-ask"
+              onSubmit={async (event) => {
+                event.preventDefault();
+                const text = new FormData(event.currentTarget).get("ask");
+                if (typeof text === "string" && text.trim()) {
+                  await send("chat.send", { text, role: "fast_voice" }).catch(report);
+                  event.currentTarget.reset();
+                }
+              }}
+            >
+              <label className="sr-only" htmlFor="home-ask-input">{t(lang, "home.ask")}</label>
+              <input id="home-ask-input" name="ask" placeholder={t(lang, "home.askPlaceholder")} aria-label={t(lang, "home.ask")} />
+              <button type="submit" className="primary">{t(lang, "home.send")}</button>
+            </form>
+            <p className="home-tip">{t(lang, "home.tip")}</p>
+            <h3>{t(lang, "home.recent")}</h3>
+            {state.log.length === 0 ? (
+              <p className="empty">{t(lang, "home.noRecent")}</p>
+            ) : (
+              <ul className="home-recent">
+                {[...state.log].reverse().slice(0, 6).map((item, index) => (
+                  <li key={`${item.ts}-${index}`} data-kind={item.kind}>
+                    <time>{new Date(item.ts).toLocaleTimeString()}</time>
+                    <span>{mindLabel(lang, item.kind)}</span>
+                    <p>{item.text}</p>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
+        )}
+
         {tab === "mind" && (
           <section>
             <h2>{t(lang, "mind.title")}</h2>

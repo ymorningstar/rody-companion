@@ -212,7 +212,22 @@ class VoiceLoop:
     def _transcribe(self, audio: bytes) -> None:  # pragma: no cover - model path
         try:
             transcript = self.stt.transcribe(audio)
-        except EngineUnavailable:
+        except EngineUnavailable as exc:
+            # Missing engine: stop trying this session instead of spawning a
+            # failing thread on every utterance.
+            log.warning("speech-to-text unavailable: %s", exc)
+            self.stt = None
+            self.status.reason = str(exc)
+            return
+        except MemoryError:
+            # ctranslate2 can fail to allocate the Whisper model on constrained
+            # machines. Disable STT cleanly; the companion stays usable.
+            log.warning("speech-to-text ran out of memory; disabling the microphone model")
+            self.stt = None
+            self.status.reason = "Speech model could not load (out of memory)."
+            return
+        except Exception as exc:  # pragma: no cover - decoder/driver failure
+            log.warning("speech-to-text failed: %s", exc, exc_info=exc)
             return
         text = transcript.text.strip()
         if not text:

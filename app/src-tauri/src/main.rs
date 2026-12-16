@@ -248,6 +248,10 @@ fn startup_language() -> String {
 #[tauri::command]
 fn show_command_center(app: tauri::AppHandle) {
     if let Some(window) = app.get_webview_window("command") {
+        // A fullscreen video is topmost; a normal window would open behind it
+        // and read as "nothing happened". Raise Mission Control above it.
+        let _ = window.set_always_on_top(true);
+        let _ = window.unminimize();
         let _ = window.show();
         let _ = window.set_focus();
     }
@@ -289,8 +293,7 @@ fn main() {
             platform::configure_process();
             let resource_dir = app.path().resource_dir().ok();
             let supervisor = supervisor::DaemonSupervisor::new(port, resource_dir);
-            let first_run = !supervisor.is_ready();
-            if !first_run {
+            if supervisor.is_ready() {
                 let _ = supervisor.spawn();
             }
             app.manage(RuntimeState { supervisor });
@@ -305,9 +308,10 @@ fn main() {
             if let Some(window) = app.get_webview_window("overlay") {
                 let _ = platform::configure_overlay(&window);
             }
-            if first_run {
-                show_command_center(app.handle().clone());
-            }
+            // Always surface Mission Control: a lone transparent orb reads as
+            // "nothing happened" on a fresh launch (and is invisible over a
+            // fullscreen video). The user can close it back to the tray.
+            show_command_center(app.handle().clone());
             platform::install_presence_hooks(app.handle().clone());
             platform::spawn_hotkey_thread(app.handle().clone());
             build_tray(app, &startup_language())?;
@@ -315,9 +319,17 @@ fn main() {
         })
         .on_window_event(|window, event| {
             if window.label() == "command" {
-                if let tauri::WindowEvent::CloseRequested { api, .. } = event {
-                    let _ = window.hide();
-                    api.prevent_close();
+                match event {
+                    tauri::WindowEvent::CloseRequested { api, .. } => {
+                        let _ = window.hide();
+                        api.prevent_close();
+                    }
+                    // Raised above a fullscreen video at launch; once the user
+                    // returns to their work, Mission Control behaves normally.
+                    tauri::WindowEvent::Focused(false) => {
+                        let _ = window.set_always_on_top(false);
+                    }
+                    _ => {}
                 }
             }
         });

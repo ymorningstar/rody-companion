@@ -67,3 +67,16 @@ def test_on_audio_never_lets_an_exception_escape_the_callback():
 
     loop._on_audio(Broken())  # must not raise into PortAudio/CFFI
     assert loop.vad.frames == 0
+
+
+def test_memory_error_disables_stt_instead_of_crashing():
+    loop = make_loop()
+
+    class OutOfMemory:
+        def transcribe(self, audio):
+            raise MemoryError("bad allocation")
+
+    loop.stt = OutOfMemory()
+    loop._transcribe(b"\x00\x00" * 100)
+    assert loop.stt is None
+    assert "memory" in loop.status.reason.lower()

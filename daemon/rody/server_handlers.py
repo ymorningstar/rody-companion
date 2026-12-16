@@ -36,7 +36,7 @@ class CoreHandlers(SessionView):
     # ── status & reflex ────────────────────────────────────────────────────
     async def _m_status(self, _params: dict[str, Any]) -> dict[str, Any]:
         return {
-            "version": "0.1.2",
+            "version": "0.1.3",
             "power": self.power.snapshot(),
             "listening": {"mode": self.listening.mode, "snoozed_until_ms": self.listening.snoozed_until_ms},
             "gateway": self.gateway.describe(),
